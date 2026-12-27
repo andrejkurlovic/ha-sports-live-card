@@ -84,12 +84,15 @@ describe('logos on the dark skin', () => {
     return seen;
   };
 
-  test("ESPN's own dark addresses, for the NFL only", () => {
+  test("ESPN's own dark addresses, for clubs of every sport and not for flags", () => {
     expect(teamLogo(at('nfl/500/nyg'), true)).toBe(at('nfl/500-dark/nyg'));
     expect(teamLogo(at('nfl/500/scoreboard/nyj'), true)).toBe(at('nfl/500-dark/scoreboard/nyj'));
     expect(teamLogo(at('nfl/500/nyg'), false)).toBe(at('nfl/500/nyg'));
-    expect(teamLogo(at('soccer/500/359'), true)).toBe(at('soccer/500/359'));
-    expect(logoOnError(at('soccer/500/359'), true)).toBe(LOGO_ONERROR);
+    expect(teamLogo(at('soccer/500/367'), true)).toBe(at('soccer/500-dark/367'));
+    expect(teamLogo(at('rugby/teams/500/25900'), true)).toBe(at('rugby/teams/500-dark/25900'));
+    expect(teamLogo(at('mlb/500/scoreboard/sd'), true)).toBe(at('mlb/500-dark/scoreboard/sd'));
+    expect(teamLogo(at('countries/500/esp'), true)).toBe(at('countries/500/esp'));
+    expect(logoOnError(at('countries/500/esp'), true)).toBe(LOGO_ONERROR);
     expect(teamLogo('', true)).toStartWith('data:image/svg+xml');
   });
   test('dark, then normal, then the shield, and then it stops', () => {

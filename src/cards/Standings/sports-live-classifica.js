@@ -1,9 +1,9 @@
 import { LitElement, html, css } from "lit-element";
 import { t, resolveLang } from "../../i18n.js";
 import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
-import { openModal, closeModal } from "../../modal-helper.js";
+import { openModal, closeModal, esc } from "../../modal-helper.js";
 import { teamLogo, logoOnError } from "../../logo-fallback.js";
-import { scoreWord } from "../../nfl.js";
+import { formOf, isUsSport, scoreWordFor } from "../../sports.js";
 
 // Helper per generare un range inclusivo
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -229,8 +229,7 @@ class SportsLiveStandingsCard extends LitElement {
     let variant = 'goal';
     const min = eventData.minute && eventData.minute !== 'N/A' ? ` (${eventData.minute}')` : '';
     if (eventType === 'sports_live_score') {
-      const label = (this._sport() === 'nfl' ? scoreWord(eventData.count, (k) => this._t(k))
-        : (eventData.score_event_label || this._t('event.goal'))).toUpperCase();
+      const label = scoreWordFor(this._sport(), eventData.count, (k) => this._t(k)).toUpperCase();
       const scorer = eventData.player && eventData.player !== 'N/A' ? `${eventData.player} · ` : '';
       message = `<strong>${label}!</strong> ${scorer}${eventData.home_team} ${eventData.home_score} - ${eventData.away_score} ${eventData.away_team}`;
       variant = 'goal';
@@ -244,7 +243,7 @@ class SportsLiveStandingsCard extends LitElement {
         variant = 'red';
       }
     } else if (eventType === 'sports_live_match_finished') {
-      message = `<strong>${this._t(this._sport() === 'nfl' ? 'nfl.final' : 'status.full_time')}</strong>${eventData.home_team} ${eventData.home_score} - ${eventData.away_score} ${eventData.away_team}`;
+      message = `<strong>${this._t(isUsSport(this._sport()) ? 'nfl.final' : 'status.full_time')}</strong> ${eventData.home_team} ${eventData.home_score} - ${eventData.away_score} ${eventData.away_team}`;
       variant = 'finished';
     }
     if (!message) return;
@@ -277,9 +276,9 @@ class SportsLiveStandingsCard extends LitElement {
     }
 
     const t = this.activeTeam;
-    const tx = (k) => this._t(k);
+    const tx = (k, vars) => this._t(k, vars);
     const sport = this._sport();
-    const isUS = ['nba', 'nhl', 'mlb', 'nfl'].includes(sport);
+    const isUS = isUsSport(sport);
     const num = (v) => { const n = parseInt(String(v ?? '').replace('+', ''), 10); return isNaN(n) ? null : n; };
 
     const isLight = resolveSkin(this._config) === 'light';
@@ -317,7 +316,7 @@ class SportsLiveStandingsCard extends LitElement {
         statBox(tx('col.gd'), gd === null ? null : gdLabel, gdColor),
       ]);
     } else if (isUS) {
-      const seedLine = clean(t.playoff_seed) ? `<div style="font-size:11px;font-weight:700;color:var(--p-sub);margin-top:2px;">Seed #${t.playoff_seed}</div>` : '';
+      const seedLine = clean(t.playoff_seed) ? `<div style="font-size:11px;font-weight:700;color:var(--p-sub);margin:0 0 14px;">${tx('popup.seed', { n: t.playoff_seed })}</div>` : '';
       statGrids = `
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:18px;">
           ${statBox(tx('col.wins'), w, '#10b981')}
@@ -331,6 +330,7 @@ class SportsLiveStandingsCard extends LitElement {
         </div>
         ${seedLine}`;
     } else {
+      const rugby = sport === 'rugby';
       statGrids = `
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:18px;">
           ${statBox(tx('col.played'), played)}
@@ -339,17 +339,21 @@ class SportsLiveStandingsCard extends LitElement {
           ${statBox(tx('col.losses'), l, '#ef4444')}
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:18px;">
-          ${statBox(tx('col.gf'), clean(t.goals_for))}
-          ${statBox(tx('col.ga'), clean(t.goals_against))}
+          ${statBox(tx(rugby ? 'col.pf' : 'col.gf'), clean(t.goals_for))}
+          ${statBox(tx(rugby ? 'col.pa' : 'col.ga'), clean(t.goals_against))}
           ${statBox(tx('col.gd'), gdLabel, gdColor)}
+          ${rugby ? statBox(tx('popup.bonus_points'), clean(t.bonus_points))
+            + statBox(tx('popup.tries_for'), clean(t.tries_for))
+            + statBox(tx('popup.tries_against'), clean(t.tries_against)) : ''}
         </div>`;
     }
 
-    const formStr = String(t.form || '').replace(/[^WLDwld]/g, '').toUpperCase().slice(-5);
+    const formStr = formOf(t.form);
     const pillColor = { W: '#10b981', L: '#ef4444', D: '#f59e0b' };
     const formPills = formStr ? formStr.split('').map(c =>
-      `<div style="width:22px;height:22px;border-radius:6px;background:${pillColor[c] || '#475569'};color:white;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;">${c}</div>`
+      `<div style="width:22px;height:22px;border-radius:6px;background:${pillColor[c] || '#475569'};color:white;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;">${tx('form.' + c)}</div>`
     ).join('') : '';
+    const zone = this._espnZones()?.[t.zone];
 
     popup.innerHTML = `
       <div style="background:var(--p-bg);padding:24px;border-radius:20px;width:90%;max-width:480px;max-height:85vh;overflow-y:auto;border:1px solid var(--p-border);box-shadow:0 24px 64px rgba(0,0,0,0.6);margin:auto;color:var(--p-text);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;">
@@ -357,7 +361,8 @@ class SportsLiveStandingsCard extends LitElement {
           <img src="${teamLogo(t.team_logo, !isLight)}" onerror="${logoOnError(t.team_logo, !isLight)}" style="width:64px;height:64px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" />
           <div>
             <div style="font-size:20px;font-weight:900;letter-spacing:-0.02em;">${t.team_name}</div>
-            <div style="font-size:11px;font-weight:700;color:var(--p-sub);margin-top:4px;">${tx('col.pos')} #${t.rank} · ${sport === 'nfl' ? this._cellFor(t, { key: 'record' }).value : `${t.points ?? '—'} ${tx('col.points')}`}</div>
+            <div style="font-size:11px;font-weight:700;color:var(--p-sub);margin-top:4px;">${tx('col.pos')} #${t.rank} · ${isUS && sport !== 'nhl' ? this._cellFor(t, { key: 'record' }).value : `${t.points ?? '—'} ${tx('col.points')}`}</div>
+            ${zone ? `<div style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--p-sub);margin-top:4px;"><span style="width:10px;height:10px;border-radius:3px;background:${esc(zone.color)};"></span>${esc(zone.text)}</div>` : ''}
           </div>
         </div>
 
@@ -385,6 +390,19 @@ class SportsLiveStandingsCard extends LitElement {
       selected_group: '',
       show_event_toasts: false,
     };
+  }
+
+  /** ESPN's own zones ("Relegation", "Eliminated"), or null: none sent, or the user chose their own. */
+  _espnZones() {
+    if (this._config.zone_config || this._config.zone_preset) return null;
+    const zones = this.hass?.states?.[this._config.entity]?.attributes?.zones;
+    return Array.isArray(zones) && zones.length ? zones : null;
+  }
+
+  /** The thin coloured edge of a row, from ESPN's zone. */
+  _zoneEdge(team) {
+    const color = this._espnZones()?.[team.zone]?.color;
+    return /^#[0-9a-f]{6}$/i.test(color || '') ? `box-shadow: inset 4px 0 0 ${color}` : '';
   }
 
   _getZoneConfig() {
@@ -420,6 +438,8 @@ class SportsLiveStandingsCard extends LitElement {
   }
 
   _inferPresetFromEntity() {
+    // Presets are soccer's; "world_cup" can be rugby or cricket too.
+    if (this._sport() && this._sport() !== 'soccer') return null;
     const entity = (this._config.entity || '').toLowerCase();
     const stateObj = this.hass && this._config.entity ? this.hass.states[this._config.entity] : null;
     const compCode = stateObj && stateObj.attributes ? String(stateObj.attributes.competition_code || '').toLowerCase() : '';
@@ -482,6 +502,7 @@ class SportsLiveStandingsCard extends LitElement {
   }
 
   _zoneClass(rank, total) {
+    if (this._espnZones()) return 'zone-default';
     const zones = this._getZoneConfig();
 
     if (this._positionInZone(rank, total, zones.champions)) {
@@ -545,7 +566,9 @@ class SportsLiveStandingsCard extends LitElement {
       return html`<ha-card class="empty">
         <div class="empty-icon">${this._sportIcon()}</div>
         <div class="empty-title">${this._t('standings.empty.title')}</div>
-        <div class="empty-sub">${this._t('standings.empty.sub')}</div>
+        <div class="empty-sub">${stateObj.attributes.stale_season
+          ? this._t('standings.stale', { season: stateObj.attributes.stale_season })
+          : this._t('standings.empty.sub')}</div>
       </ha-card>`;
     }
     const showAllGroups = (!this.selectedGroup || wholeConference) && standingsGroups.length > 1;
@@ -626,6 +649,7 @@ class SportsLiveStandingsCard extends LitElement {
       { key: 'draws', label: 'col.draws' },
       { key: 'losses', label: 'col.losses' },
       { key: 'gd', label: 'col.gd' },
+      ...(sport === 'rugby' ? [{ key: 'bonus_points', label: 'col.bonus' }] : []),
       { key: 'points', label: 'col.points', cls: 'points-cell' },
     ];
   }
@@ -639,22 +663,15 @@ class SportsLiveStandingsCard extends LitElement {
     if (sport === 'nba' || sport === 'mlb' || sport === 'nfl') {
       return [{ key: 'record', label: 'col.wins' }, { key: 'win_pct', label: 'col.pct', cls: 'points-cell' }];
     }
-    // Soccer / rugby: show W/D/L/Pts so group-stage tables (World Cup, UEFA, Copa)
-    // have the same essential info as the full single-group table.
-    return [
-      { key: 'played', label: 'col.played' },
-      { key: 'wins',   label: 'col.wins' },
-      { key: 'draws',  label: 'col.draws' },
-      { key: 'losses', label: 'col.losses' },
-      { key: 'points', label: 'col.points', cls: 'points-cell' },
-    ];
+    // Soccer / rugby: the same columns as the full table. Goal difference decides a group.
+    return this._fullColumns();
   }
 
-  /** Column title. Above records it is "W-L", or "W-L-T" when the table has a tie in it. */
+  /** Column title. Above records it is "W-L", "W-L-T" when an NFL table has a tie in it, "W-L-OTL" in the NHL. */
   _colTitle(col, standings = []) {
     if (col.key !== 'record') return this._t(col.label);
     const ties = this._sport() === 'nfl' && standings.some(team => Number(team.draws) > 0);
-    const parts = ['col.wins', 'col.losses', ...(ties ? ['col.ties'] : [])];
+    const parts = ['col.wins', 'col.losses', ...(ties ? ['col.ties'] : []), ...(this._sport() === 'nhl' ? ['col.otl'] : [])];
     return parts.map(k => this._t(k)).join('-');
   }
 
@@ -679,7 +696,8 @@ class SportsLiveStandingsCard extends LitElement {
     }
     if (col.key === 'record') {
       const w = team.wins, l = team.losses;
-      const ties = this._sport() === 'nfl' && num(team.draws) ? `-${team.draws}` : '';
+      const ties = this._sport() === 'nfl' && num(team.draws) ? `-${team.draws}`
+        : this._sport() === 'nhl' && num(team.ot_losses) !== null ? `-${team.ot_losses}` : '';
       const rec = (w != null && w !== 'N/A' && l != null && l !== 'N/A') ? `${w}-${l}${ties}` : '-';
       return { value: rec, cls: col.cls || '' };
     }
@@ -704,7 +722,7 @@ class SportsLiveStandingsCard extends LitElement {
   _renderFullTable(standings, total) {
     const cols = this._fullColumns();
     return html`
-      <table class="standings-table ${this._sport() === 'nfl' ? 'whole-names' : ''}">
+      <table class="standings-table">
         <thead>
           <tr>
             <th>${this._t('col.pos')}</th>
@@ -719,7 +737,7 @@ class SportsLiveStandingsCard extends LitElement {
             return html`
               <tr class="${this._zoneClass(team.rank, total)} clickable-row ${isHighlighted ? 'highlighted' : ''}"
                   @click="${() => this.showTeamDetails(team)}">
-                <td><div class="rank-cell"><div class="rank-num">${team.rank}</div></div></td>
+                <td style="${this._zoneEdge(team)}"><div class="rank-cell"><div class="rank-num">${team.rank}</div></div></td>
                 ${this._renderTeamCell(team)}
                 ${cols.map(c => { const cell = this._cellFor(team, c); return html`<td class="${cell.cls}">${cell.value}</td>`; })}
               </tr>
@@ -733,7 +751,7 @@ class SportsLiveStandingsCard extends LitElement {
   _renderCompactTable(standings, total) {
     const cols = this._compactColumns();
     return html`
-      <table class="standings-table compact ${this._sport() === 'nfl' ? 'whole-names' : ''}">
+      <table class="standings-table compact">
         <thead>
           <tr>
             <th>${this._t('col.pos')}</th>
@@ -745,7 +763,7 @@ class SportsLiveStandingsCard extends LitElement {
           ${standings.map(team => html`
               <tr class="${this._zoneClass(team.rank, total)} clickable-row"
                   @click="${() => this.showTeamDetails(team)}">
-                <td><div class="rank-cell"><div class="rank-num">${team.rank}</div></div></td>
+                <td style="${this._zoneEdge(team)}"><div class="rank-cell"><div class="rank-num">${team.rank}</div></div></td>
                 ${this._renderTeamCell(team)}
                 ${cols.map(c => { const cell = this._cellFor(team, c); return html`<td class="${cell.cls}">${cell.value}</td>`; })}
               </tr>
@@ -761,12 +779,15 @@ class SportsLiveStandingsCard extends LitElement {
     const hero = zones && zones.hero ? zones.hero : null;
 
     // Sub: niente "N/A" sporco. Solo phase se disponibile.
-    const allGroupsLabel = this._sport() !== 'nfl' ? 'phase.group_stage'
-      : (standingsGroups[0].conference ? 'standings.by_division' : 'standings.by_conference');
+    const sport = this._sport();
+    const allGroupsLabel = standingsGroups[0].conference ? 'standings.by_division'
+      : sport === 'mlb' ? 'standings.by_league'
+        : isUsSport(sport) || standingsGroups.every(g => /conference/i.test(g.name || '')) ? 'standings.by_conference'
+          : sport === 'rugby' ? '' : 'phase.group_stage'; // rugby pools carry their own names
     const phaseLabel = showAllGroups
-      ? this._t(allGroupsLabel)
+      ? (allGroupsLabel && this._t(allGroupsLabel))
       : (this._shouldShowPhase(standingsGroup && standingsGroup.name)
-          ? this._translatePhase(standingsGroup.name)
+          ? this._translatePhase(standingsGroup.name).replace(`${seasonName} `, '') // "2026-27 English Premier League"
           : '');
     const hasSeason = seasonName && seasonName.toLowerCase() !== 'n/a';
     const subParts = [];
@@ -800,6 +821,18 @@ class SportsLiveStandingsCard extends LitElement {
   }
 
   _renderLegend() {
+    const espn = this._espnZones();
+    if (espn) {
+      return html`
+        <div class="legend">
+          ${espn.map(zone => html`
+            <div class="legend-item">
+              <span class="legend-dot" style="background: ${zone.color}"></span>${zone.text}
+            </div>
+          `)}
+        </div>
+      `;
+    }
     const zones = this._getZoneConfig();
     const labels = this._getZoneLabels();
     const items = [
@@ -1072,14 +1105,19 @@ class SportsLiveStandingsCard extends LitElement {
         font-weight: 700;
         font-size: 13px;
         letter-spacing: -0.01em;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      /* NFL names are long: two lines on a narrow screen, never cut */
-      .whole-names .team-cell .tname {
-        white-space: normal;
+        /* long names take two lines on a narrow screen, never cut */
         line-height: 1.2;
+      }
+      /* A phone: less air between the numbers leaves room for the names */
+      .table-wrap, .group-cell { container-type: inline-size; }
+      @container (max-width: 420px) {
+        .standings-table thead th { letter-spacing: 0; padding-left: 2px; padding-right: 2px; }
+        .standings-table tbody td { padding-left: 2px; padding-right: 2px; }
+        .standings-table thead th:first-child, .standings-table tbody td:first-child { padding-left: 10px; }
+        .standings-table thead th:last-child, .standings-table tbody td:last-child { padding-right: 10px; }
+        .team-box { gap: 6px; }
+        .team-cell img { width: 20px; height: 20px; }
+        .team-cell .tname { font-size: 12px; }
       }
       .points-cell {
         font-weight: 900 !important;
@@ -1146,6 +1184,9 @@ class SportsLiveStandingsCard extends LitElement {
         padding: 7px 4px;
         font-size: 12px;
       }
+      /* room for the coloured edge of a zone */
+      .standings-table.compact thead th:first-child,
+      .standings-table.compact tbody td:first-child { padding-left: 10px; }
       .standings-table.compact .rank-num {
         width: 20px; height: 20px;
         font-size: 10px;

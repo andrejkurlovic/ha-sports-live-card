@@ -15,6 +15,7 @@
  * "hidden because idle" notice instead, so it can still be found and edited.
  */
 import { html } from 'lit';
+import { t, resolveLang } from './i18n.js';
 
 const CARD_TAGS = [
   'sports-live-classifica', 'sports-live-matches', 'sports-live-team', 'sports-live-news',
@@ -54,10 +55,10 @@ export function idleInfo(hass, config) {
   return d == null || d > limit ? { days: d } : null;
 }
 
-function notice(info) {
-  const when = info.days == null ? 'no fixtures scheduled' : `next match in ${Math.round(info.days)} days`;
+function notice(info, lang) {
+  const when = info.days == null ? t('idle.no_fixtures', lang) : t('idle.next_in', lang, { n: Math.round(info.days) });
   return html`<ha-card style="padding:12px 16px;opacity:.6;font-size:13px">
-    💤 Hidden on the dashboard while idle (${when}). Set <code>hide_when_idle: false</code> to always show.
+    💤 ${t('idle.hidden', lang, { when })} <code>hide_when_idle: false</code> ${t('idle.always_show', lang)}
   </ha-card>`;
 }
 
@@ -66,7 +67,7 @@ function patchCard(C) {
   C.prototype.render = function () {
     const info = idleInfo(this.hass, this._config);
     if (!info) return render.call(this);
-    return isEditing(this) ? notice(info) : html``;
+    return isEditing(this) ? notice(info, resolveLang(this.hass, this._config)) : html``;
   };
   const updated = C.prototype.updated;
   C.prototype.updated = function (changed) {
@@ -96,17 +97,18 @@ function patchEditor(E) {
   };
   E.prototype.render = function () {
     const cfg = this._config || {};
+    const lang = resolveLang(this.hass, cfg);
     return html`${render.call(this)}
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-          <label>Hide card when competition is idle</label>
+          <label>${t('idle.switch', lang)}</label>
           <ha-switch .checked=${cfg.hide_when_idle !== false}
             @change=${(e) => set(this, { hide_when_idle: e.target.checked ? undefined : false })}></ha-switch>
         </div>
         ${cfg.hide_when_idle === false ? '' : html`
           <div>
             <span style="display:block;font-size:12px;font-weight:600;color:var(--secondary-text-color);margin-bottom:4px">
-              Idle after (days until next match) — blank = integration default (180)</span>
+              ${t('idle.after', lang)}</span>
             <input type="number" min="1" placeholder="auto" .value=${cfg.idle_days ?? ''}
               style="width:100%;padding:10px 12px;border-radius:8px;box-sizing:border-box;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)"
               @change=${(e) => set(this, { idle_days: e.target.value === '' ? undefined : Number(e.target.value) })}>

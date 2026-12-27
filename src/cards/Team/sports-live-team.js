@@ -3,7 +3,10 @@ import { t, resolveLang } from "../../i18n.js";
 import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
 import { openModal, closeModal, esc } from "../../modal-helper.js";
 import { teamLogo, logoOnError } from "../../logo-fallback.js";
-import { gameTime, hasScore, isNfl, leagueLine, scoreWord } from "../../nfl.js";
+import {
+  ballOf, competitionLine, eventGroups, eventIcon, eventKind, eventLabelKey, formOf, hasHalves, hasResult, isUsSport, isWonDrawnLost,
+  matchTime, recordOf, scoreWordFor, sportOf,
+} from "../../sports.js";
 
 class SportsLiveTeamNextCard extends LitElement {
   static get properties() {
@@ -45,35 +48,14 @@ class SportsLiveTeamNextCard extends LitElement {
     return t(key, resolveLang(this.hass, this._config), vars);
   }
 
-  _nfl() {
-    return isNfl(this.hass?.states?.[this._config?.entity]);
+  _sport() {
+    return sportOf(this.hass?.states?.[this._config?.entity]);
   }
 
-  _sportIcon() {
-    const stateObj = this.hass?.states?.[this._config?.entity];
-    const sport = stateObj?.attributes?.sport || '';
-    const icons = {
-      soccer: '⚽', nfl: '🏈', rugby: '🏉', nba: '🏀',
-      nhl: '🏒', mlb: '⚾', cricket: '🏏', tennis: '🎾', mma: '🥊',
-    };
-    return icons[sport] || '⚽';
-  }
-
-  _translatePhase(phase) {
-    if (!phase) return '';
-    const map = {
-      'regular-season': this._t('phase.regular_season'),
-      'group stage': this._t('phase.group_stage'),
-      'playoffs': this._t('phase.playoffs'),
-    };
-    return map[String(phase).toLowerCase()] || phase;
-  }
-
-  _shouldShowPhase(phase) {
-    if (!phase) return false;
-    const lower = String(phase).toLowerCase();
-    if (lower === 'regular-season') return false;
-    return true;
+  /** Where the game is, or '' before it starts. */
+  _gameTime(match, options = {}) {
+    const lastUpdated = this.hass?.states?.[this._config?.entity]?.last_updated;
+    return matchTime(match, this._sport(), (k, v) => this._t(k, v), { lastUpdated, ...options });
   }
 
   connectedCallback() {
@@ -182,9 +164,7 @@ class SportsLiveTeamNextCard extends LitElement {
     let message = '';
     let variant = 'goal';
     if (eventType === 'sports_live_score') {
-      // score_event_label is sport-specific (Goal / Try / Touchdown / Run …)
-      const label = (this._nfl() ? scoreWord(eventData.count, (k) => this._t(k))
-        : (eventData.score_event_label || this._t('event.goal'))).toUpperCase();
+      const label = scoreWordFor(this._sport(), eventData.count, (k) => this._t(k)).toUpperCase();
       const scorer = eventData.player && eventData.player !== 'N/A' ? `${eventData.player} · ` : '';
       message = `<strong>${label}!</strong> ${scorer}${eventData.home_team} ${eventData.home_score} - ${eventData.away_score} ${eventData.away_team}`;
       variant = 'goal';
@@ -228,8 +208,8 @@ class SportsLiveTeamNextCard extends LitElement {
 
     const banner = document.createElement('div');
     banner.className = 'goal-banner';
-    const word = this._nfl() ? scoreWord(eventData.count, (k) => this._t(k)).toUpperCase() : 'GOAL';
-    banner.innerHTML = `<div class="goal-banner-text"${this._nfl() ? ' style="font-size:34px;text-align:center;"' : ''}>${word}!</div>`;
+    const word = scoreWordFor(this._sport(), eventData.count, (k) => this._t(k)).toUpperCase();
+    banner.innerHTML = `<div class="goal-banner-text"${word.length > 5 ? ' style="font-size:34px;text-align:center;"' : ''}>${word}!</div>`;
     card.appendChild(banner);
     setTimeout(() => banner.remove(), 1700);
 
@@ -255,7 +235,7 @@ class SportsLiveTeamNextCard extends LitElement {
     setTimeout(() => this._showEventToast('sports_live_score', eventData), 600);
 
     const colors = ['#ec4899', '#6366f1', '#06b6d4', '#fbbf24', '#10b981', '#ef4444'];
-    const emojis = [this._nfl() ? '🏈' : '⚽', '🎉', '✨', '🔥', '⭐'];
+    const emojis = [ballOf(this._sport()), '🎉', '✨', '🔥', '⭐'];
     for (let i = 0; i < 36; i++) {
       const c = document.createElement('div');
       c.className = 'confetti';
@@ -289,67 +269,7 @@ class SportsLiveTeamNextCard extends LitElement {
   closePopup() { this.showPopup = false; }
 
   separateEvents(details) {
-    const goals = [], yellowCards = [], redCards = [];
-    const tries = [], conversions = [], penaltyGoals = [], dropGoals = [];
-
-    details.forEach(event => {
-      const raw = String(event || '');
-      const lo = raw.toLowerCase();
-      if (lo.startsWith('try')) {
-        tries.push(this.formatMatchEvent(raw));
-      } else if (lo.startsWith('conversion')) {
-        conversions.push(this.formatMatchEvent(raw));
-      } else if (lo.startsWith('penalty goal') || lo.startsWith('penalty - scored')) {
-        penaltyGoals.push(this.formatMatchEvent(raw));
-      } else if (lo.startsWith('drop goal')) {
-        dropGoals.push(this.formatMatchEvent(raw));
-      } else if (lo.includes('goal')) {
-        goals.push(this.formatMatchEvent(raw));
-      } else if (lo.includes('yellow card')) {
-        yellowCards.push(this.formatMatchEvent(raw));
-      } else if (lo.includes('red card')) {
-        redCards.push(this.formatMatchEvent(raw));
-      }
-    });
-
-    return { goals, yellowCards, redCards, tries, conversions, penaltyGoals, dropGoals };
-  }
-
-  formatMatchEvent(event) {
-    const tx = (key) => this._t(key);
-    let text = String(event || '').trim();
-
-    text = text
-      .replace(/^Goal\s*-\s*/i, '')
-      .replace(/^Yellow Card\s*-\s*/i, '')
-      .replace(/^Red Card\s*-\s*/i, '')
-      .replace(/^Try\s*-\s*/i, '')
-      .replace(/^Conversion\s*-\s*/i, '')
-      .replace(/^Penalty Goal\s*-\s*/i, '')
-      .replace(/^Drop Goal\s*-\s*/i, '')
-      .replace(/^Penalty - Scored\s*-\s*/i, `${tx('event.penalty')} - `)
-      .replace(/^Header\s*-\s*/i, `${tx('event.header')} - `)
-      .replace(/^Shot\s*-\s*/i, `${tx('event.shot')} - `)
-      .replace(/^Free-kick\s*-\s*/i, `${tx('event.free_kick')} - `)
-      .replace(/^Penalty\s*-\s*/i, `${tx('event.penalty')} - `);
-
-    text = text.replace(/^([^:]+):\s*/, '$1 ');
-
-    const eventTypes = [
-      tx('event.header'),
-      tx('event.shot'),
-      tx('event.penalty'),
-      tx('event.free_kick'),
-    ].map(type => type.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-
-    text = text.replace(
-      new RegExp(`^(${eventTypes.join('|')})\\s*-\\s*(.+)$`, 'i'),
-      (_, eventType, rest) => `${rest} (${eventType.toLowerCase()})`
-    );
-
-    text = text.replace(/\bN\/A\b/g, tx('generic.unknown'));
-
-    return text;
+    return eventGroups(details, (key) => this._t(key));
   }
 
   _getBroadcast(match) {
@@ -366,59 +286,27 @@ class SportsLiveTeamNextCard extends LitElement {
     if (state === 'in') {
       return html`<span class="status-badge live"><span class="dot"></span>${this._t('status.live')}</span>`;
     }
-    if (state === 'post' && this._nfl()) {
-      return html`<span class="status-badge finished">${gameTime(match, (k, v) => this._t(k, v))}</span>`;
-    }
     if (state === 'post') {
-      return html`<span class="status-badge finished">${this._t('status.finished')}</span>`;
+      const played = hasHalves(this._sport()) && hasResult(match, this._sport());
+      return html`<span class="status-badge finished">${played ? this._t('status.finished') : this._gameTime(match)}</span>`;
     }
-    return html`<span class="status-badge scheduled">${match.date || this._t('status.scheduled')}</span>`;
-  }
-
-  _advanceClock(storedClock, lastUpdated) {
-    const elapsed = Math.floor((Date.now() - new Date(lastUpdated).getTime()) / 1000);
-    if (elapsed < 0 || elapsed > 300) return storedClock;
-    if (storedClock.includes(':')) {
-      const parts = storedClock.split(':');
-      if (parts.length !== 2) return storedClock;
-      const base = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-      if (isNaN(base)) return storedClock;
-      const current = base + elapsed;
-      return `${Math.floor(current / 60)}:${(current % 60).toString().padStart(2, '0')}`;
-    }
-    const rugbyMatch = storedClock.match(/^(\d+)'$/);
-    if (rugbyMatch) {
-      return `${parseInt(rugbyMatch[1], 10) + Math.floor(elapsed / 60)}'`;
-    }
-    return storedClock;
+    return html`<span class="status-badge scheduled">${this._gameTime(match) || match.date || this._t('status.scheduled')}</span>`;
   }
 
   _renderClock(match) {
-    const state = match.state;
-    if (this._nfl() && state !== 'pre') {
-      return html`<div class="clock ${state === 'post' ? 'finished' : ''}">
-        ${state === 'in' ? html`<span class="dot"></span>` : ''}${gameTime(match, (k, v) => this._t(k, v))}</div>`;
-    }
-    if (state === 'in') {
-      const stateObj = this.hass?.states?.[this._config?.entity];
-      const lastUpdated = stateObj?.last_updated;
-      const clk = match.clock && match.clock !== 'N/A' ? match.clock : '';
-      const estimated = clk && lastUpdated ? this._advanceClock(clk, lastUpdated) : clk;
-      const detail = match.status_detail && match.status_detail !== 'N/A' ? match.status_detail : '';
-      const txt = estimated || detail || match.status || '';
-      return html`<div class="clock"><span class="dot"></span>${txt}</div>`;
-    }
-    if (state === 'post') {
-      return html`<div class="clock finished">${this._t('status.full_time')}</div>`;
+    const time = this._gameTime(match, { long: true });
+    if (time) {
+      return html`<div class="clock ${match.state === 'in' ? '' : 'finished'}">
+        ${match.state === 'in' ? html`<span class="dot"></span>` : ''}${time}</div>`;
     }
     return html`<div class="clock upcoming">${match.date || ''}</div>`;
   }
 
-  _renderRecord(record) {
-    if (!record || record === 'N/A') return '';
-    const parts = String(record).split('-');
-    // Soccer writes wins-draws-losses, the NFL wins-losses-ties: "8-5-1" is shown as it is.
-    if (parts.length === 3 && !this._nfl()) {
+  _renderRecord(value) {
+    const record = recordOf(value);
+    if (!record) return '';
+    const parts = record.split('-');
+    if (isWonDrawnLost(record, this._sport())) {
       return html`<div class="record">
         <span class="rec rec-w">${parts[0]}${this._t('form.W')}</span>
         <span class="rec rec-d">${parts[1]}${this._t('form.D')}</span>
@@ -434,7 +322,7 @@ class SportsLiveTeamNextCard extends LitElement {
     const label = this._t('team.top_scorer');
     return html`
       <div class="top-scorer" title="${label}: ${scorer.name} (${scorer.value})">
-        <span class="ts-label">⚽ ${label}</span>
+        <span class="ts-label">${ballOf(this._sport())} ${label}</span>
         <div class="ts-row">
           <span class="ts-name">${name}</span>
           <span class="ts-val">${scorer.value}<span class="ts-unit">★</span></span>
@@ -444,10 +332,8 @@ class SportsLiveTeamNextCard extends LitElement {
   }
 
   _renderForm(formStr) {
-    if (!formStr || formStr === 'N/A') return '';
-    const letters = String(formStr).replace(/[^WLDwld]/g, '').toUpperCase();
-    if (!letters.length) return '';
-    const recent = letters.slice(-5).split('');
+    const recent = formOf(formStr).split('').filter(Boolean);
+    if (!recent.length) return '';
     const labelOf = (l) => this._t('form.' + l);
     return html`
       <div class="form-pills">
@@ -545,13 +431,8 @@ class SportsLiveTeamNextCard extends LitElement {
     const match = stateObj.attributes.matches[0];
     const dark = resolveSkin(this._config) === 'dark';
     const isLive = match.state === 'in';
-    const isFinished = match.state === 'post';
-    const showScore = this._nfl() ? hasScore(match) : (isLive || isFinished);
-    const competitionLabel = this._nfl() ? leagueLine(match, (k, v) => this._t(k, v)) : match.league_name && match.league_name !== 'N/A'
-      ? match.league_name
-      : (match.season_info && match.season_info !== 'N/A' && this._shouldShowPhase(match.season_info)
-          ? this._translatePhase(match.season_info)
-          : '');
+    const showScore = hasResult(match, this._sport());
+    const competitionLabel = competitionLine(match, this._sport(), (k, v) => this._t(k, v));
     const venue = match.venue && match.venue !== 'N/A' ? match.venue : '';
     const venueCity = match.venue_city && match.venue_city !== 'N/A' ? match.venue_city : '';
     const venueLabel = venue ? (venueCity ? `${venue}, ${venueCity}` : venue) : '—';
@@ -573,7 +454,7 @@ class SportsLiveTeamNextCard extends LitElement {
 
         ${!this.hideHeader ? html`<div class="top-bar">
           <div class="competition">
-            <span class="comp-icon">${this._sportIcon()}</span>
+            <span class="comp-icon">${ballOf(this._sport())}</span>
             <span class="comp-name">${competitionLabel || ' '}</span>
           </div>
           ${this._renderStatusBadge(match)}
@@ -593,7 +474,7 @@ class SportsLiveTeamNextCard extends LitElement {
           <div class="score-center">
             ${showScore
               ? html`<div class="score-numbers">${match.home_score} <span class="dash">-</span> ${match.away_score}</div>`
-              : html`<div class="score-vs">VS</div>`
+              : html`<div class="score-vs">${this._t('popup.vs')}</div>`
             }
             ${this._renderClock(match)}
           </div>
@@ -661,7 +542,7 @@ class SportsLiveTeamNextCard extends LitElement {
 
     const m = this.activeMatch;
     const tx = (k, v) => this._t(k, v);
-    const nfl = this._nfl();
+    const sport = this._sport();
     const isLight = resolveSkin(this._config) === 'light';
     // openModal creates the overlay if absent, re-binds Escape + outside-click,
     // and applies skin vars. Returns the overlay element.
@@ -693,7 +574,7 @@ class SportsLiveTeamNextCard extends LitElement {
           <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.home_logo, !isLight))}" onerror="${logoOnError(m.home_logo, !isLight)}" alt="${esc(m.home_team)}" />
           <div style="text-align:center;">
             <div style="font-size:42px;font-weight:900;letter-spacing:-0.04em;line-height:1;">${esc(m.home_score ?? '-')} <span style="opacity:0.4;">-</span> ${esc(m.away_score ?? '-')}</div>
-            <div style="font-size:12px;color:var(--p-sub);margin-top:8px;font-weight:600;">${esc(nfl ? (gameTime(m, tx) || m.date || '') : (m.clock ?? m.status ?? ''))}</div>
+            <div style="font-size:12px;color:var(--p-sub);margin-top:8px;font-weight:600;">${esc(this._gameTime(m, { long: true }) || m.date || '')}</div>
           </div>
           <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.away_logo, !isLight))}" onerror="${logoOnError(m.away_logo, !isLight)}" alt="${esc(m.away_team)}" />
         </div>
@@ -781,14 +662,13 @@ class SportsLiveTeamNextCard extends LitElement {
 
     // Timeline (key events)
     const keyEvents = m.key_events || [];
+    // Rugby: which score it was (try, conversion) matters as much as who made it.
+    const scoreName = (e) => (sport === 'rugby' && eventKind(e.type_text) ? ` · ${tx(eventLabelKey(eventKind(e.type_text)))}` : '');
     if (keyEvents.length) {
       const iconOf = (ev) => {
-        const t = (ev.type || '').toLowerCase();
         const txt = (ev.type_text || '').toLowerCase();
-        if (t === 'goal' || ev.scoring_play) return '⚽';
-        if (txt.includes('yellow')) return '🟨';
-        if (txt.includes('red')) return '🟥';
-        if (t === 'substitution') return '🔄';
+        const icon = eventIcon(ev, sport);
+        if (icon) return icon;
         if (txt.includes('halftime')) return '⏸';
         if (txt.includes('kickoff')) return '▶';
         if (txt.includes('end')) return '🏁';
@@ -800,7 +680,7 @@ class SportsLiveTeamNextCard extends LitElement {
           ${keyEvents.map(e => `<li style="display:grid; grid-template-columns:36px 24px 1fr; gap:8px; align-items:start; padding:5px 0; border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px; color:var(--p-text);">
             <span style="text-align:right; font-weight:700; color:var(--p-sub); font-variant-numeric:tabular-nums;">${esc(e.clock || '')}</span>
             <span style="text-align:center;">${iconOf(e)}</span>
-            <span><strong style="color:var(--p-text);">${esc((e.athletes||[]).filter(Boolean).join(', ') || e.type_text || '')}</strong>${e.team ? `<br><span style="color:var(--p-sub); font-size:11px;">${esc(e.team)}</span>` : ''}</span>
+            <span><strong style="color:var(--p-text);">${esc((e.athletes||[]).filter(Boolean).join(', ') || e.type_text || '')}</strong>${e.team ? `<br><span style="color:var(--p-sub); font-size:11px;">${esc(e.team + scoreName(e))}</span>` : ''}</span>
           </li>`).join('')}
         </ul>
       </div>`;
@@ -823,7 +703,7 @@ class SportsLiveTeamNextCard extends LitElement {
       </div>`;
     }
 
-    eventsContainer.innerHTML = eventsHTML || nfl ? eventsHTML : `<p style="text-align:center; color:var(--p-sub); font-size:13px;">${esc(tx('popup.no_events'))}</p>`;
+    eventsContainer.innerHTML = eventsHTML || isUsSport(sport) ? eventsHTML : `<p style="text-align:center; color:var(--p-sub); font-size:13px;">${esc(tx('popup.no_events'))}</p>`;
   }
 
   static get styles() {

@@ -3,7 +3,8 @@ import { t, resolveLang } from "../../i18n.js";
 import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
 import { teamLogo, logoOnError } from "../../logo-fallback.js";
 import { esc, openModal, closeModal } from "../../modal-helper.js";
-import { gameTime, isNfl, photoOf, photoOnError, withPlaces } from "../../nfl.js";
+import { isNfl, photoOf, photoOnError, withPlaces } from "../../nfl.js";
+import { matchTime, sportOf } from "../../sports.js";
 import { isEditing } from "../../idle-visibility.js";
 
 class SportsLiveBracketCard extends LitElement {
@@ -30,10 +31,15 @@ class SportsLiveBracketCard extends LitElement {
     return this.hass?.states?.[this._config?.entity];
   }
 
-  /** Home Assistant's own time zone for the NFL; other sports keep the browser's, as before. */
+  /** Home Assistant's own time zone, not the one of the phone or tablet. */
   _zone() {
-    const timeZone = isNfl(this._stateObj()) && this.hass?.config?.time_zone;
+    const timeZone = this.hass?.config?.time_zone;
     return timeZone ? { timeZone } : {};
+  }
+
+  /** Where a game of the bracket is; '' before it starts. */
+  _legTime(leg, long) {
+    return matchTime(leg, sportOf(this._stateObj()), (k, v) => this._t(k, v), { long });
   }
 
   _t(key, vars) {
@@ -81,7 +87,7 @@ class SportsLiveBracketCard extends LitElement {
   }
 
   _isLight() {
-    return this._config && this._config.skin === 'light';
+    return resolveSkin(this._config) === 'light';
   }
 
   _isDark() {
@@ -105,32 +111,37 @@ class SportsLiveBracketCard extends LitElement {
       if (!iso) return '';
       try {
         const d = new Date(iso);
-        return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...this._zone() });
+        return d.toLocaleString(resolveLang(this.hass, this._config), {
+          weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...this._zone(),
+        });
       } catch { return iso; }
     };
 
-    const nfl = isNfl(this._stateObj());
+    const tx = (key) => esc(this._t(key));
+    const tbd = tx('bracket.tbd');
+    const rounds = this._stateObj()?.attributes?.rounds || [];
+    const isFinal = rounds.some(r => r.name === 'Final' && (r.ties || []).includes(tie));
     const legRow = (leg, labelA, labelB) => {
       if (!leg) return '';
-      const noScore = nfl && leg.state === 'pre'; // ESPN sends 0 for a game that has not started
+      const noScore = leg.state === 'pre'; // ESPN sends 0 for a game that has not started
       const sA = noScore ? null : (leg.home_team === a.name ? leg.home_score : leg.away_score);
       const sB = noScore ? null : (leg.home_team === b.name ? leg.home_score : leg.away_score);
       const sAstr = sA !== null && sA !== undefined ? sA : '–';
       const sBstr = sB !== null && sB !== undefined ? sB : '–';
       const isLiveShootout = leg.state === 'in' && leg.in_penalty_shootout;
       const stateLabel = leg.state === 'in'
-        ? `<span style="color:#ef4444;font-weight:800;">⬤ LIVE ${nfl ? esc(gameTime(leg, (k, v) => this._t(k, v))) : `${esc(leg.clock || '')} ${isLiveShootout ? '🎯 Penalty Shootout' : esc(leg.status_detail || '')}`}</span>`
+        ? `<span style="color:#ef4444;font-weight:800;">⬤ ${tx('status.live').toUpperCase()} ${isLiveShootout ? `🎯 ${tx('event.shootout')}` : esc(this._legTime(leg, true))}</span>`
         : leg.state === 'post'
-          ? `<span style="color:#94a3b8;font-size:11px;">${esc(nfl ? gameTime(leg, (k, v) => this._t(k, v)) : (leg.status_detail || 'Full Time'))}</span>`
+          ? `<span style="color:#94a3b8;font-size:11px;">${esc(this._legTime(leg, true))}</span>`
           : `<span style="color:#94a3b8;font-size:11px;">${esc(fmtDate(leg.date))}</span>`;
       const venueHtml = leg.venue ? `<div style="color:#94a3b8;font-size:11px;margin-top:4px;">📍 ${esc(leg.venue)}</div>` : '';
       return `
         <div style="margin-bottom:12px;">
           ${labelA ? `<div style="font-size:10px;font-weight:700;color:#6366f1;text-transform:uppercase;letter-spacing:0.1em;margin-bottom:6px;">${esc(labelA)}</div>` : ''}
           <div style="display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:6px;">
-            <span style="font-weight:${winner && winner === a.name ? '900' : '700'};font-size:15px;flex:1;text-align:right;color:${winner && winner === a.name ? '#10b981' : 'inherit'};">${winner && winner === a.name ? '🏆 ' : ''}${esc(a.name || 'TBD')}</span>
+            <span style="font-weight:${winner && winner === a.name ? '900' : '700'};font-size:15px;flex:1;text-align:right;color:${winner && winner === a.name ? '#10b981' : 'inherit'};">${winner && winner === a.name ? '🏆 ' : ''}${a.name ? esc(a.name) : tbd}</span>
             <span style="font-size:22px;font-weight:900;font-variant-numeric:tabular-nums;letter-spacing:0.05em;background:rgba(255,255,255,0.07);padding:4px 14px;border-radius:8px;">${esc(String(sAstr))} – ${esc(String(sBstr))}</span>
-            <span style="font-weight:${winner && winner === b.name ? '900' : '700'};font-size:15px;flex:1;text-align:left;color:${winner && winner === b.name ? '#10b981' : 'inherit'};">${winner && winner === b.name ? '🏆 ' : ''}${esc(b.name || 'TBD')}</span>
+            <span style="font-weight:${winner && winner === b.name ? '900' : '700'};font-size:15px;flex:1;text-align:left;color:${winner && winner === b.name ? '#10b981' : 'inherit'};">${winner && winner === b.name ? '🏆 ' : ''}${b.name ? esc(b.name) : tbd}</span>
           </div>
           <div style="text-align:center;">${stateLabel}</div>
           ${venueHtml}
@@ -139,7 +150,7 @@ class SportsLiveBracketCard extends LitElement {
 
     const winnerHtml = winner
       ? `<div style="margin-top:14px;padding:10px 16px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);border-radius:10px;text-align:center;">
-           🏆 <strong>${esc(winner)}</strong> ${nfl && /super bowl/i.test((single && single.note) || '') ? 'wins the Super Bowl' : 'advances'}${decidedOnPenalties ? ' (on penalties)' : ''}
+           🏆 <strong>${esc(winner)}</strong> ${tx(/super bowl/i.test((single && single.note) || '') ? 'bracket.wins_super_bowl' : isFinal ? 'bracket.wins_final' : 'bracket.advances')}${decidedOnPenalties ? ` (${tx('bracket.on_penalties')})` : ''}
          </div>`
       : '';
 
@@ -179,14 +190,14 @@ class SportsLiveBracketCard extends LitElement {
       };
       const titleColor = isLiveShootout ? '#ef4444' : '#fbbf24';
       const titleAnim = isLiveShootout ? 'animation:pulse 1s infinite;' : '';
-      const titleText = isLiveShootout ? '⬤ Penalty Shootout' : '🎯 Penalty Shootout';
+      const titleText = `${isLiveShootout ? '⬤' : '🎯'} ${tx('event.shootout')}`;
       return `<div style="margin-top:12px;background:rgba(251,191,36,0.05);border:1px solid rgba(251,191,36,0.18);border-radius:12px;padding:12px 14px;"><div style="font-size:10px;font-weight:800;color:${titleColor};text-transform:uppercase;letter-spacing:0.1em;margin-bottom:10px;${titleAnim}">${titleText}</div>${teamRow(a.name||'', a.abbrev||'', a.logo, aKicks, penAScore, winner === a.name)}<div style="height:5px;"></div>${teamRow(b.name||'', b.abbrev||'', b.logo, bKicks, penBScore, winner === b.name)}</div>`;
     };
 
     const penaltyDetailsHtml = buildShootoutHtml(penaltyDetails);
 
     const aggHtml = tie.aggregate
-      ? `<div style="text-align:center;font-size:12px;color:#94a3b8;margin-top:6px;">Aggregate: <strong>${esc(tie.aggregate)}</strong></div>`
+      ? `<div style="text-align:center;font-size:12px;color:#94a3b8;margin-top:6px;">${tx('bracket.aggregate')}: <strong>${esc(tie.aggregate)}</strong></div>`
       : '';
 
     const roundLabel = (single && single.note) || (leg1 && leg1.note) || '';
@@ -199,13 +210,13 @@ class SportsLiveBracketCard extends LitElement {
         <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:18px;">
           ${a.logo ? `<img src="${esc(teamLogo(a.logo, dark))}" style="width:40px;height:40px;object-fit:contain;" onerror="${logoOnError(a.logo, dark, hide)}" />` : ''}
           <div style="text-align:center;">
-            <div style="font-size:14px;font-weight:800;">${esc(a.name || 'TBD')} vs ${esc(b.name || 'TBD')}</div>
+            <div style="font-size:14px;font-weight:800;">${a.name ? esc(a.name) : tbd} ${tx('popup.vs')} ${b.name ? esc(b.name) : tbd}</div>
             ${dateDisplay ? `<div style="font-size:11px;color:var(--p-sub);margin-top:2px;">${esc(dateDisplay)}</div>` : ''}
           </div>
           ${b.logo ? `<img src="${esc(teamLogo(b.logo, dark))}" style="width:40px;height:40px;object-fit:contain;" onerror="${logoOnError(b.logo, dark, hide)}" />` : ''}
         </div>
         <div style="border-top:1px solid var(--p-border);padding-top:14px;">
-          ${single ? legRow(single, '', '') : (legRow(leg1, '1st Leg', '') + legRow(leg2, '2nd Leg', ''))}
+          ${single ? legRow(single, '', '') : (legRow(leg1, this._t('bracket.first_leg'), '') + legRow(leg2, this._t('bracket.second_leg'), ''))}
         </div>
         <div id="sl-bracket-shootout-placeholder">${penaltyDetailsHtml}</div>
         ${aggHtml}
@@ -252,9 +263,9 @@ class SportsLiveBracketCard extends LitElement {
     const penaltyScore = tie.penalty_score || null;
 
     const dark = this._isDark();
-    const nfl = isNfl(this._stateObj());
+    const tbd = this._t('bracket.tbd');
     const scoreFor = (leg, team) => {
-      if (!leg || !team || !team.name || (nfl && leg.state === 'pre')) return null;
+      if (!leg || !team || !team.name || leg.state === 'pre') return null; // ESPN sends 0 before the game
       if (leg.home_team === team.name) return leg.home_score;
       if (leg.away_team === team.name) return leg.away_score;
       return null;
@@ -270,6 +281,9 @@ class SportsLiveBracketCard extends LitElement {
     const isLive = (leg1 && leg1.state === 'in') || (leg2 && leg2.state === 'in') || (single && single.state === 'in');
     const isInShootout = (leg1 && leg1.in_penalty_shootout) || (leg2 && leg2.in_penalty_shootout) || (single && single.in_penalty_shootout);
     const isPending = !leg1 && !single;
+    // The time of the game that is on, or of the only game; penalties have their own badge.
+    const timed = [single, leg2, leg1].find(leg => leg && leg.state === 'in') || (single && single.state === 'post' ? single : null);
+    const time = timed && !isInShootout && !decidedOnPenalties ? this._legTime(timed) : '';
 
     // For penalty-decided ties, split the pen score per team
     let aPenScore = null, bPenScore = null;
@@ -285,7 +299,7 @@ class SportsLiveBracketCard extends LitElement {
       <div class="tie ${isLive ? 'live' : ''} ${tie.completed ? 'done' : ''} clickable" @click=${() => this._showTieDetail(tie)}>
         <div class="tie-row ${isAWinner ? 'winner' : ''} ${isBWinner ? 'loser' : ''}">
           <img src="${teamLogo(a.logo, dark)}" onerror="${logoOnError(a.logo, dark)}" alt="${a.name}" />
-          <span class="tname">${a.name || 'TBD'}${isAWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
+          <span class="tname">${a.name || tbd}${isAWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
           <span class="legs">
             ${single ? html`
               <span class="leg">${this._formatScore(aSingle)}${aPenScore !== null ? html`<span class="pen-sub">(${aPenScore}P)</span>` : ''}</span>
@@ -297,7 +311,7 @@ class SportsLiveBracketCard extends LitElement {
         </div>
         <div class="tie-row ${isBWinner ? 'winner' : ''} ${isAWinner ? 'loser' : ''}">
           <img src="${teamLogo(b.logo, dark)}" onerror="${logoOnError(b.logo, dark)}" alt="${b.name}" />
-          <span class="tname">${b.name || 'TBD'}${isBWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
+          <span class="tname">${b.name || tbd}${isBWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
           <span class="legs">
             ${single ? html`
               <span class="leg">${this._formatScore(bSingle)}${bPenScore !== null ? html`<span class="pen-sub">(${bPenScore}P)</span>` : ''}</span>
@@ -308,9 +322,9 @@ class SportsLiveBracketCard extends LitElement {
           </span>
         </div>
         <div class="tie-foot">
-          ${isLive ? html`<span class="live-badge"><span class="dot"></span>${isInShootout ? '🎯 PEN' : 'LIVE'}</span>` : ''}
-          ${nfl && single && single.state !== 'pre' ? html`<span class="date">${gameTime(single, (k, v) => this._t(k, v))}</span>` : ''}
-          ${decidedOnPenalties ? html`<span class="agg pen-badge">🎯 PEN${penaltyScore ? ` ${penaltyScore}` : ''}</span>` : ''}
+          ${isLive ? html`<span class="live-badge"><span class="dot"></span>${isInShootout ? `🎯 ${this._t('event.penalties')}` : this._t('status.live')}</span>` : ''}
+          ${time ? html`<span class="date">${time}</span>` : ''}
+          ${decidedOnPenalties ? html`<span class="agg pen-badge">🎯 ${this._t('status.pens')}${penaltyScore ? ` ${penaltyScore}` : ''}</span>` : ''}
           ${tie.aggregate ? html`<span class="agg">${this._t('bracket.agg')} ${tie.aggregate}</span>` : ''}
           ${tie.tied ? html`<span class="agg tied">${this._t('bracket.tied_agg')}</span>` : ''}
           ${!tie.completed && !isLive && tie.first_leg_date ? html`<span class="date">${this._formatDate(tie.first_leg_date)}</span>` : ''}
@@ -323,7 +337,7 @@ class SportsLiveBracketCard extends LitElement {
   _aggregateFor(tie, team) {
     if (!team || !team.name) return null;
     const scoreFor = (leg, t) => {
-      if (!leg || !t || !t.name) return null;
+      if (!leg || !t || !t.name || leg.state === 'pre') return null;
       if (leg.home_team === t.name) return leg.home_score;
       if (leg.away_team === t.name) return leg.away_score;
       return null;
@@ -349,18 +363,19 @@ class SportsLiveBracketCard extends LitElement {
     const isInShootout = (tie.leg1 && tie.leg1.in_penalty_shootout) || (tie.leg2 && tie.leg2.in_penalty_shootout) || (tie.single && tie.single.in_penalty_shootout);
     const isPending = !tie.leg1 && !tie.single;
     const decidedOnPenalties = tie.decided_on_penalties || false;
-    const abbrA = a.abbrev || (a.name ? a.name.substring(0, 3).toUpperCase() : 'TBD');
-    const abbrB = b.abbrev || (b.name ? b.name.substring(0, 3).toUpperCase() : 'TBD');
+    const abbrA = a.abbrev || (a.name ? a.name.substring(0, 3).toUpperCase() : this._t('bracket.tbd'));
+    const abbrB = b.abbrev || (b.name ? b.name.substring(0, 3).toUpperCase() : this._t('bracket.tbd'));
+    const dark = this._isDark();
 
     return html`
       <div class="mini-tie ${isLive ? 'live' : ''} ${tie.completed ? 'done' : ''} ${isPending ? 'pending' : ''} ${decidedOnPenalties ? 'penalties' : ''}" @click=${isPending ? null : () => this._showTieDetail(tie)} style="${isPending ? '' : 'cursor:pointer'}">
         <div class="mini-team ${isAW ? 'winner' : ''} ${isBW ? 'loser' : ''}">
-          ${a.logo ? html`<img src="${a.logo}" alt="${a.name}" />` : html`<div class="logo-ph"></div>`}
+          ${a.logo ? html`<img src="${teamLogo(a.logo, dark)}" onerror="${logoOnError(a.logo, dark)}" alt="${a.name}" />` : html`<div class="logo-ph"></div>`}
           <span class="abbr">${abbrA}</span>
           <span class="agg-num">${aAgg !== null ? aAgg : '-'}${isAW && decidedOnPenalties ? html`<span class="mini-pen-mark">P</span>` : ''}</span>
         </div>
         <div class="mini-team ${isBW ? 'winner' : ''} ${isAW ? 'loser' : ''}">
-          ${b.logo ? html`<img src="${b.logo}" alt="${b.name}" />` : html`<div class="logo-ph"></div>`}
+          ${b.logo ? html`<img src="${teamLogo(b.logo, dark)}" onerror="${logoOnError(b.logo, dark)}" alt="${b.name}" />` : html`<div class="logo-ph"></div>`}
           <span class="abbr">${abbrB}</span>
           <span class="agg-num">${bAgg !== null ? bAgg : '-'}${isBW && decidedOnPenalties ? html`<span class="mini-pen-mark">P</span>` : ''}</span>
         </div>
@@ -864,10 +879,8 @@ class SportsLiveBracketCard extends LitElement {
       .tie-row .tname {
         font-size: 13px;
         font-weight: 600;
+        line-height: 1.2;
         color: var(--cl-text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
         letter-spacing: -0.01em;
       }
       .tie-row.winner .tname { font-weight: 800; }

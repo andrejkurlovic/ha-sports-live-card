@@ -78,7 +78,9 @@ type: custom:sports-live-classifica
 entity: sensor.sports_live_standings_eng_1
 ```
 
-Supports soccer standings (W/D/L/GD/Pts) and rugby standings (W/D/L/PD/BP/TF/TA/Pts).
+Supports soccer standings (P/W/D/L/GD/Pts) and rugby standings (P/W/D/L/PD/BP/Pts; tries when you tap a team).
+Where ESPN marks places (Champions League, relegation, knocked out) the rows get a thin coloured edge, with
+ESPN's own words in a key under the table. `zone_preset` or `zone_config` in the card still wins over that.
 
 **NFL:** tables are per conference; add `view: division` (or choose "By division" in the editor) for
 the 8 divisions, leader first. `selected_group: American Football Conference` then shows only its four.
@@ -155,7 +157,7 @@ entity: sensor.sports_live_news_eng_1
 
 ### Timeline card
 
-Shows in-match event timeline (goals, cards, subs).
+Shows in-match event timeline (soccer: goals, cards, subs; rugby: tries, kicks, cards).
 
 ```yaml
 type: custom:sports-live-timeline

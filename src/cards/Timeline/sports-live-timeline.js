@@ -1,7 +1,8 @@
 import { LitElement, html, css } from "lit-element";
 import { t, resolveLang } from "../../i18n.js";
-import { skinStyles, applySkin } from "../../skins.js";
-import { teamLogo, LOGO_ONERROR } from "../../logo-fallback.js";
+import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
+import { teamLogo, logoOnError } from "../../logo-fallback.js";
+import { ballOf, eventIcon, eventKind, eventLabelKey, hasResult, matchTime, sportOf } from "../../sports.js";
 
 class SportsLiveTimelineCard extends LitElement {
   static get properties() {
@@ -31,18 +32,19 @@ class SportsLiveTimelineCard extends LitElement {
     return { entity: "", hide_header: false, reverse_order: true };
   }
 
-  _eventMeta(ev) {
+  _eventMeta(ev, sport) {
     const ty = (ev.type || '').toLowerCase();
     const text = (ev.type_text || '').toLowerCase();
-    if (text.includes('kickoff') || ty === 'kickoff') return { icon: '⚽', label: this._t('status.kickoff'), cls: 'meta' };
+    const kind = eventKind(text) || eventKind(ty);
+    if (kind) {
+      const cls = { yellow: 'yellow', red: 'red', substitution: 'sub', penalty_missed: 'meta' }[kind] || 'goal';
+      return { icon: eventIcon(ev, sport), label: this._t(eventLabelKey(kind)), cls };
+    }
+    if (text.includes('kickoff') || ty === 'kickoff') return { icon: ballOf(sport), label: this._t('status.kickoff'), cls: 'meta' };
     if (text.includes('halftime') || text.includes('intervallo')) return { icon: '⏸', label: this._t('status.halftime'), cls: 'meta' };
     if (text.includes('start 2nd') || text.includes('secondo tempo')) return { icon: '▶', label: this._t('status.second_half'), cls: 'meta' };
     if (text.includes('end regular') || text.includes('full time')) return { icon: '🏁', label: this._t('status.end'), cls: 'meta' };
-    if (ty === 'goal' || ev.scoring_play) return { icon: '⚽', label: this._t('event.goal'), cls: 'goal' };
-    if (text.includes('penalty')) return { icon: '⚽', label: this._t('timeline.penalty'), cls: 'goal' };
-    if (text.includes('yellow card')) return { icon: '🟨', label: this._t('event.yellow_card'), cls: 'yellow' };
-    if (text.includes('red card')) return { icon: '🟥', label: this._t('event.red_card'), cls: 'red' };
-    if (ty === 'substitution' || text.includes('substitution')) return { icon: '🔄', label: this._t('event.substitution'), cls: 'sub' };
+    if (ev.scoring_play) return { icon: ballOf(sport), label: ev.type_text || this._t('nfl.score'), cls: 'goal' };
     if (text.includes('var')) return { icon: '📺', label: this._t('event.var'), cls: 'meta' };
     return { icon: '·', label: ev.type_text || this._t('timeline.event'), cls: 'meta' };
   }
@@ -55,6 +57,9 @@ class SportsLiveTimelineCard extends LitElement {
     const matches = stateObj.attributes.matches || [];
     if (matches.length === 0) return html`<ha-card class="empty">${this._t('generic.no_match')}</ha-card>`;
     const m = matches[0];
+    const sport = sportOf(stateObj);
+    const dark = resolveSkin(this._config) === 'dark';
+    const time = matchTime(m, sport, (k, v) => this._t(k, v), { lastUpdated: stateObj.last_updated });
     const events = m.key_events || stateObj.attributes.key_events || [];
 
     if (events.length === 0) {
@@ -73,10 +78,8 @@ class SportsLiveTimelineCard extends LitElement {
     let orderedEvents = this.reverseOrder ? [...events].reverse() : events;
     if (this.showOnlyKey) {
       orderedEvents = orderedEvents.filter(ev => {
-        const ty = (ev.type || '').toLowerCase();
-        const text = (ev.type_text || '').toLowerCase();
-        return ev.scoring_play || ty === 'goal' || text.includes('goal') ||
-               text.includes('yellow card') || text.includes('red card');
+        const kind = eventKind(ev.type_text) || eventKind(ev.type);
+        return ev.scoring_play || (kind && kind !== 'substitution');
       });
     }
     if (this.maxEvents > 0) orderedEvents = orderedEvents.slice(0, this.maxEvents);
@@ -90,9 +93,10 @@ class SportsLiveTimelineCard extends LitElement {
             <div class="header-text">
               <div class="title">${this._t('card.timeline')}</div>
               <div class="subtitle">
-                <img class="mini-logo" src="${teamLogo(m.home_logo)}" onerror="${LOGO_ONERROR}" alt="" />
-                <span>${m.home_score ?? '-'} - ${m.away_score ?? '-'}</span>
-                <img class="mini-logo" src="${teamLogo(m.away_logo)}" onerror="${LOGO_ONERROR}" alt="" />
+                <img class="mini-logo" src="${teamLogo(m.home_logo, dark)}" onerror="${logoOnError(m.home_logo, dark)}" alt="" />
+                <span>${hasResult(m, sport) ? `${m.home_score ?? '-'} - ${m.away_score ?? '-'}` : this._t('popup.vs')}</span>
+                <img class="mini-logo" src="${teamLogo(m.away_logo, dark)}" onerror="${logoOnError(m.away_logo, dark)}" alt="" />
+                ${time ? html`<span>· ${time}</span>` : ''}
               </div>
             </div>
           </div>
@@ -100,7 +104,7 @@ class SportsLiveTimelineCard extends LitElement {
 
         <div class="tl-body">
           ${orderedEvents.map(ev => {
-            const meta = this._eventMeta(ev);
+            const meta = this._eventMeta(ev, sport);
             const isHome = m.home_team && ev.team === m.home_team;
             const isAway = m.away_team && ev.team === m.away_team;
             const side = isHome ? 'home' : (isAway ? 'away' : 'meta');

@@ -10,14 +10,15 @@ const SHIELD_SVG =
 
 export const LOGO_FALLBACK = 'data:image/svg+xml;utf8,' + encodeURIComponent(SHIELD_SVG);
 
-// ESPN has a second NFL logo for dark backgrounds (rel "dark" in its `logos` list) at the
+// ESPN has a second logo for dark backgrounds (rel "dark" in its `logos` list) at the
 // same address with "500-dark" for "500". The sensors carry only the normal one (16 KB limit).
-const NFL_LOGO = /^(https:\/\/a\.espncdn\.com\/i\/teamlogos\/nfl\/500)(\/(?:scoreboard\/)?[a-z0-9]+\.png)$/i;
+// Flags (countries) have none and need none; a missing one falls back to the normal logo.
+const TWO_LOGOS = /^(https:\/\/a\.espncdn\.com\/i\/teamlogos\/(?:nfl|nba|nhl|mlb|soccer|rugby\/teams)\/500)(\/(?:scoreboard\/)?[a-z0-9]+\.png)$/i;
 
 /** Resolve a team logo URL, substituting the fallback shield when empty. `dark`: for the dark skin. */
 export function teamLogo(url, dark = false) {
   if (!url || !String(url).trim()) return LOGO_FALLBACK;
-  return dark ? String(url).replace(NFL_LOGO, '$1-dark$2') : url;
+  return dark ? String(url).replace(TWO_LOGOS, '$1-dark$2') : url;
 }
 
 /**
@@ -28,6 +29,6 @@ export const LOGO_ONERROR = `this.onerror=null;this.src='${LOGO_FALLBACK}'`;
 
 /** `onerror` to go with teamLogo(url, dark): the dark logo falls back to the normal one, then to `last`. */
 export function logoOnError(url, dark = false, last = LOGO_ONERROR) {
-  if (!dark || !NFL_LOGO.test(url || '')) return last;
+  if (!dark || !TWO_LOGOS.test(url || '')) return last;
   return `this.onerror=function(){${last}};this.src='${url}'`;
 }
