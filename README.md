@@ -80,6 +80,9 @@ entity: sensor.sports_live_standings_eng_1
 
 Supports soccer standings (W/D/L/GD/Pts) and rugby standings (W/D/L/PD/BP/TF/TA/Pts).
 
+**NFL:** tables are per conference; add `view: division` (or choose "By division" in the editor) for
+the 8 divisions, leader first. `selected_group: American Football Conference` then shows only its four.
+
 **Entity filter:** `sensor.sports_live_standings_*` or `sensor.calciolive_classifica_*`
 
 ---
@@ -109,6 +112,14 @@ entity: sensor.sports_live_bracket_uefa_champions
 ```
 
 Supports: two-legged ties (soccer), single-game rounds (NFL playoffs: Wild Card → Championship), and aggregate scores.
+
+**NFL playoff picture:** before the playoffs this card shows who would play whom if the season ended
+today: the 7 places per conference, the wild card games and the teams still in the hunt. Nothing to
+set up; the real bracket takes over as soon as ESPN lists the first real playoff game.
+
+**NFL MVP race and player leaders:** add the card again with `show: mvp` or `show: leaders` (in the
+editor: "Show (NFL)"). The MVP order is that of the bookmakers' favourites, without odds, and is not a
+vote; the card stays away when there is no list. Leaders are the top three in six categories.
 
 **Entity filter:** `sensor.sports_live_bracket_*` or `sensor.calciolive_bracket_*`
 

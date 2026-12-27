@@ -102,15 +102,25 @@ class SportsLiveBracketEditor extends LitElement {
             @value-changed=${this._entityChanged}
             allow-custom-entity
           ></ha-entity-picker>
-          <div class="hint" style="margin-top: 4px;">Available for Champions League, Europa League, Conference League, FIFA World Cup and other cups.</div>
+          <div class="hint" style="margin-top: 4px;">Available for Champions League, Europa League, Conference League, FIFA World Cup, other cups and the NFL.</div>
         </div>
 
         <h3>Settings</h3>
+        ${this.hass.states[cur]?.attributes?.sport === 'nfl' ? html`
+          <div>
+            <label class="field-label">Show (NFL)</label>
+            <select data-config-value="show" @change=${this._selectChanged}>
+              <option value="bracket" ?selected=${!['mvp', 'leaders'].includes(this._config.show)}>Playoff picture and bracket (default)</option>
+              <option value="mvp" ?selected=${this._config.show === 'mvp'}>MVP race</option>
+              <option value="leaders" ?selected=${this._config.show === 'leaders'}>Player leaders</option>
+            </select>
+          </div>
+        ` : ''}
         <div>
           <label class="field-label">Style</label>
           <select data-config-value="style" @change=${this._selectChanged}>
             <option value="list" ?selected=${this._config.style !== 'tree'}>List (default)</option>
-            <option value="tree" ?selected=${this._config.style === 'tree'}>Tree (bracket with central trophy)</option>
+            <option value="tree" ?selected=${this._config.style === 'tree'}>Tree (bracket with central trophy; not for the NFL)</option>
           </select>
         </div>
         <div class="option">

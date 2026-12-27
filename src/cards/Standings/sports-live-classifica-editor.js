@@ -1,4 +1,5 @@
 import { LitElement, html, css } from 'lit';
+import { divisionTables } from './sports-live-classifica.js';
 
 class SportsLiveClassificaCardEditor extends LitElement {
   static get properties() {
@@ -7,6 +8,7 @@ class SportsLiveClassificaCardEditor extends LitElement {
       hass: { type: Object },
       entities: { type: Array },
       groups: { type: Array },
+      hasDivisions: { type: Boolean },
     };
   }
 
@@ -14,6 +16,7 @@ class SportsLiveClassificaCardEditor extends LitElement {
     super();
     this.entities = [];
     this.groups = [];
+    this.hasDivisions = false;
   }
 
   static get styles() {
@@ -166,9 +169,19 @@ class SportsLiveClassificaCardEditor extends LitElement {
     const stateObj = this.hass.states[entityId];
     if (stateObj && stateObj.attributes && stateObj.attributes.standings_groups) {
       this.groups = stateObj.attributes.standings_groups.map(g => g.name);
+      const divisions = divisionTables(stateObj.attributes.standings_groups);
+      this.hasDivisions = divisions.length > 0;
+      if (this._config.view === 'division') this.groups.push(...divisions.map(d => d.name));
     } else {
       this.groups = [];
+      this.hasDivisions = false;
     }
+  }
+
+  _viewChanged(ev) {
+    if (!this._config) return;
+    // A division name means nothing in the conference tables, so start again at "All".
+    this._fireConfigChanged({ ...this._config, view: ev.target.value, selected_group: '' });
   }
 
   render() {
@@ -191,6 +204,14 @@ class SportsLiveClassificaCardEditor extends LitElement {
         </div>
 
         <h3>Settings</h3>
+        ${this.hasDivisions ? html`
+          <div>
+            <label class="field-label">Tables</label>
+            <select @change=${this._viewChanged}>
+              <option value="conference" ?selected=${this._config.view !== 'division'}>By conference</option>
+              <option value="division" ?selected=${this._config.view === 'division'}>By division</option>
+            </select>
+          </div>` : ''}
         <div>
           <label class="field-label">Group</label>
           <select @change=${this._groupChanged}>
@@ -211,7 +232,7 @@ class SportsLiveClassificaCardEditor extends LitElement {
         </div>
 
         <div class="option">
-          <label>Compact Table (Pos, Team, GD, Pts)</label>
+          <label>Compact Table (fewer columns)</label>
           <ha-switch
             .checked=${this._config.compact === true}
             data-config-value="compact"

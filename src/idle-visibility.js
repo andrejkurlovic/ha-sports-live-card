@@ -24,7 +24,7 @@ const CARD_TAGS = [
 // Standings/news/bracket sensors carry no fixtures; read the sibling `_matches` sensor.
 const SIBLING = /_(standings|news|bracket)$/;
 
-function isEditing(el) {
+export function isEditing(el) {
   let n = el;
   while (n) {
     const tag = (n.tagName || '').toUpperCase();
@@ -71,7 +71,8 @@ function patchCard(C) {
   const updated = C.prototype.updated;
   C.prototype.updated = function (changed) {
     if (updated) updated.call(this, changed);
-    const hide = !!idleInfo(this.hass, this._config) && !isEditing(this);
+    // `nothingToShow` is set by a card whose block is simply absent (the NFL's MVP race).
+    const hide = (!!idleInfo(this.hass, this._config) || this.nothingToShow === true) && !isEditing(this);
     if (this.__idleHidden !== hide) {
       this.__idleHidden = hide;
       this.hidden = hide;

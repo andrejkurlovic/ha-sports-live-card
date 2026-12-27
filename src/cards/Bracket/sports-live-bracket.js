@@ -1,8 +1,10 @@
 import { LitElement, html, svg, css } from "lit-element";
 import { t, resolveLang } from "../../i18n.js";
-import { skinStyles, applySkin } from "../../skins.js";
-import { teamLogo, LOGO_ONERROR } from "../../logo-fallback.js";
+import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
+import { teamLogo, logoOnError } from "../../logo-fallback.js";
 import { esc, openModal, closeModal } from "../../modal-helper.js";
+import { gameTime, isNfl, photoOf, photoOnError, withPlaces } from "../../nfl.js";
+import { isEditing } from "../../idle-visibility.js";
 
 class SportsLiveBracketCard extends LitElement {
   static get properties() {
@@ -20,6 +22,18 @@ class SportsLiveBracketCard extends LitElement {
     this.compactMode = config.compact === true;
     this._cardStyle = config.style === 'tree' ? 'tree' : 'list';
     this.treeShowPlayoffs = config.tree_show_playoffs === true;
+    // NFL only: the MVP race or the player leaders instead of the bracket
+    this.show = ['mvp', 'leaders'].includes(config.show) ? config.show : 'bracket';
+  }
+
+  _stateObj() {
+    return this.hass?.states?.[this._config?.entity];
+  }
+
+  /** Home Assistant's own time zone for the NFL; other sports keep the browser's, as before. */
+  _zone() {
+    const timeZone = isNfl(this._stateObj()) && this.hass?.config?.time_zone;
+    return timeZone ? { timeZone } : {};
   }
 
   _t(key, vars) {
@@ -30,6 +44,11 @@ class SportsLiveBracketCard extends LitElement {
     if (!iso) return '';
     try {
       const d = new Date(iso);
+      const zone = this._zone();
+      if (zone.timeZone) {
+        const part = (options) => d.toLocaleDateString('en-US', { ...options, ...zone });
+        return `${part({ day: 'numeric' })} ${this._t('month.' + part({ month: 'numeric' }))}`;
+      }
       const month = this._t('month.' + (d.getMonth() + 1));
       return `${d.getDate()} ${month}`;
     } catch (e) { return ''; }
@@ -65,7 +84,13 @@ class SportsLiveBracketCard extends LitElement {
     return this._config && this._config.skin === 'light';
   }
 
+  _isDark() {
+    return resolveSkin(this._config) === 'dark';
+  }
+
   _showTieDetail(tie) {
+    const dark = this._isDark();
+    const hide = "this.style.display='none'";
     const a = tie.team_a || {};
     const b = tie.team_b || {};
     const single = tie.single;
@@ -80,21 +105,23 @@ class SportsLiveBracketCard extends LitElement {
       if (!iso) return '';
       try {
         const d = new Date(iso);
-        return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...this._zone() });
       } catch { return iso; }
     };
 
+    const nfl = isNfl(this._stateObj());
     const legRow = (leg, labelA, labelB) => {
       if (!leg) return '';
-      const sA = leg.home_team === a.name ? leg.home_score : leg.away_score;
-      const sB = leg.home_team === b.name ? leg.home_score : leg.away_score;
+      const noScore = nfl && leg.state === 'pre'; // ESPN sends 0 for a game that has not started
+      const sA = noScore ? null : (leg.home_team === a.name ? leg.home_score : leg.away_score);
+      const sB = noScore ? null : (leg.home_team === b.name ? leg.home_score : leg.away_score);
       const sAstr = sA !== null && sA !== undefined ? sA : '–';
       const sBstr = sB !== null && sB !== undefined ? sB : '–';
       const isLiveShootout = leg.state === 'in' && leg.in_penalty_shootout;
       const stateLabel = leg.state === 'in'
-        ? `<span style="color:#ef4444;font-weight:800;">⬤ LIVE ${esc(leg.clock || '')} ${isLiveShootout ? '🎯 Penalty Shootout' : esc(leg.status_detail || '')}</span>`
+        ? `<span style="color:#ef4444;font-weight:800;">⬤ LIVE ${nfl ? esc(gameTime(leg, (k, v) => this._t(k, v))) : `${esc(leg.clock || '')} ${isLiveShootout ? '🎯 Penalty Shootout' : esc(leg.status_detail || '')}`}</span>`
         : leg.state === 'post'
-          ? `<span style="color:#94a3b8;font-size:11px;">${esc(leg.status_detail || 'Full Time')}</span>`
+          ? `<span style="color:#94a3b8;font-size:11px;">${esc(nfl ? gameTime(leg, (k, v) => this._t(k, v)) : (leg.status_detail || 'Full Time'))}</span>`
           : `<span style="color:#94a3b8;font-size:11px;">${esc(fmtDate(leg.date))}</span>`;
       const venueHtml = leg.venue ? `<div style="color:#94a3b8;font-size:11px;margin-top:4px;">📍 ${esc(leg.venue)}</div>` : '';
       return `
@@ -112,7 +139,7 @@ class SportsLiveBracketCard extends LitElement {
 
     const winnerHtml = winner
       ? `<div style="margin-top:14px;padding:10px 16px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);border-radius:10px;text-align:center;">
-           🏆 <strong>${esc(winner)}</strong> advances${decidedOnPenalties ? ' (on penalties)' : ''}
+           🏆 <strong>${esc(winner)}</strong> ${nfl && /super bowl/i.test((single && single.note) || '') ? 'wins the Super Bowl' : 'advances'}${decidedOnPenalties ? ' (on penalties)' : ''}
          </div>`
       : '';
 
@@ -170,12 +197,12 @@ class SportsLiveBracketCard extends LitElement {
         <button onclick="document.getElementById('sl-bracket-popup').remove()" style="position:absolute;top:14px;right:14px;background:var(--p-panel);border:none;border-radius:50%;width:30px;height:30px;font-size:18px;cursor:pointer;color:var(--p-text);display:flex;align-items:center;justify-content:center;line-height:1;">×</button>
         ${roundLabel ? `<div style="font-size:11px;font-weight:800;color:#6366f1;text-transform:uppercase;letter-spacing:0.12em;margin-bottom:12px;">${esc(roundLabel)}</div>` : ''}
         <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:18px;">
-          ${a.logo ? `<img src="${esc(a.logo)}" style="width:40px;height:40px;object-fit:contain;" onerror="this.style.display='none'" />` : ''}
+          ${a.logo ? `<img src="${esc(teamLogo(a.logo, dark))}" style="width:40px;height:40px;object-fit:contain;" onerror="${logoOnError(a.logo, dark, hide)}" />` : ''}
           <div style="text-align:center;">
             <div style="font-size:14px;font-weight:800;">${esc(a.name || 'TBD')} vs ${esc(b.name || 'TBD')}</div>
             ${dateDisplay ? `<div style="font-size:11px;color:var(--p-sub);margin-top:2px;">${esc(dateDisplay)}</div>` : ''}
           </div>
-          ${b.logo ? `<img src="${esc(b.logo)}" style="width:40px;height:40px;object-fit:contain;" onerror="this.style.display='none'" />` : ''}
+          ${b.logo ? `<img src="${esc(teamLogo(b.logo, dark))}" style="width:40px;height:40px;object-fit:contain;" onerror="${logoOnError(b.logo, dark, hide)}" />` : ''}
         </div>
         <div style="border-top:1px solid var(--p-border);padding-top:14px;">
           ${single ? legRow(single, '', '') : (legRow(leg1, '1st Leg', '') + legRow(leg2, '2nd Leg', ''))}
@@ -224,8 +251,10 @@ class SportsLiveBracketCard extends LitElement {
     const decidedOnPenalties = tie.decided_on_penalties || false;
     const penaltyScore = tie.penalty_score || null;
 
+    const dark = this._isDark();
+    const nfl = isNfl(this._stateObj());
     const scoreFor = (leg, team) => {
-      if (!leg || !team || !team.name) return null;
+      if (!leg || !team || !team.name || (nfl && leg.state === 'pre')) return null;
       if (leg.home_team === team.name) return leg.home_score;
       if (leg.away_team === team.name) return leg.away_score;
       return null;
@@ -255,7 +284,7 @@ class SportsLiveBracketCard extends LitElement {
     return html`
       <div class="tie ${isLive ? 'live' : ''} ${tie.completed ? 'done' : ''} clickable" @click=${() => this._showTieDetail(tie)}>
         <div class="tie-row ${isAWinner ? 'winner' : ''} ${isBWinner ? 'loser' : ''}">
-          <img src="${teamLogo(a.logo)}" onerror="${LOGO_ONERROR}" alt="${a.name}" />
+          <img src="${teamLogo(a.logo, dark)}" onerror="${logoOnError(a.logo, dark)}" alt="${a.name}" />
           <span class="tname">${a.name || 'TBD'}${isAWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
           <span class="legs">
             ${single ? html`
@@ -267,7 +296,7 @@ class SportsLiveBracketCard extends LitElement {
           </span>
         </div>
         <div class="tie-row ${isBWinner ? 'winner' : ''} ${isAWinner ? 'loser' : ''}">
-          <img src="${teamLogo(b.logo)}" onerror="${LOGO_ONERROR}" alt="${b.name}" />
+          <img src="${teamLogo(b.logo, dark)}" onerror="${logoOnError(b.logo, dark)}" alt="${b.name}" />
           <span class="tname">${b.name || 'TBD'}${isBWinner && decidedOnPenalties ? html`<span class="pen-crown"> ✓</span>` : ''}</span>
           <span class="legs">
             ${single ? html`
@@ -280,6 +309,7 @@ class SportsLiveBracketCard extends LitElement {
         </div>
         <div class="tie-foot">
           ${isLive ? html`<span class="live-badge"><span class="dot"></span>${isInShootout ? '🎯 PEN' : 'LIVE'}</span>` : ''}
+          ${nfl && single && single.state !== 'pre' ? html`<span class="date">${gameTime(single, (k, v) => this._t(k, v))}</span>` : ''}
           ${decidedOnPenalties ? html`<span class="agg pen-badge">🎯 PEN${penaltyScore ? ` ${penaltyScore}` : ''}</span>` : ''}
           ${tie.aggregate ? html`<span class="agg">${this._t('bracket.agg')} ${tie.aggregate}</span>` : ''}
           ${tie.tied ? html`<span class="agg tied">${this._t('bracket.tied_agg')}</span>` : ''}
@@ -474,10 +504,150 @@ class SportsLiveBracketCard extends LitElement {
     `;
   }
 
+  // ------------------------------------------------------------------
+  // NFL playoff picture ("if the season ended today")
+  // ------------------------------------------------------------------
+
+  _clinchText(text) {
+    const key = `clinch.${text}`;
+    const translated = this._t(key);
+    return translated === key ? text : translated;
+  }
+
+  _renderPictureTeam(team, badge) {
+    return html`
+      <div class="pp-team">
+        <span class="pp-seed">${team.seed}</span>
+        <img src="${teamLogo(team.logo, this._isDark())}" onerror="${logoOnError(team.logo, this._isDark())}" alt="" />
+        <span class="pp-name">
+          ${team.name}
+          ${team.clinch_text ? html`<span class="pp-clinch">${this._clinchText(team.clinch_text)}</span>` : ''}
+        </span>
+        ${badge ? html`<span class="pp-badge">${badge}</span>` : ''}
+        <span class="pp-record">${team.record}</span>
+      </div>
+    `;
+  }
+
+  _renderPlayoffPicture(picture) {
+    return html`
+      <ha-card class="${this.compactMode ? 'compact' : ''}">
+        <div class="hero-bg"></div>
+        ${this.hideHeader ? html`<div class="pp-today">${this._t('picture.if_today')}</div>` : html`
+          <div class="bracket-header">
+            <div class="header-icon">🏈</div>
+            <div class="header-text">
+              <div class="title">${this._t('picture.title')}</div>
+              <div class="pp-today">${this._t('picture.if_today')}</div>
+            </div>
+          </div>
+        `}
+        <div class="pp">
+          ${picture.conferences.map(conf => html`
+            <section class="pp-conf">
+              <div class="round-name"><span class="round-name-en">${conf.abbrev || conf.name}</span></div>
+              <div class="tie pp-bye">${this._renderPictureTeam(conf.bye, this._t('picture.week_off'))}</div>
+              <div class="pp-label">${this._t('picture.wild_card')}</div>
+              ${conf.games.map(game => html`
+                <div class="tie">
+                  ${this._renderPictureTeam(game.home, this._t('picture.home'))}
+                  ${this._renderPictureTeam(game.away)}
+                </div>
+              `)}
+              ${conf.hunt.length ? html`
+                <div class="pp-label pp-line">${this._t('picture.hunt')}</div>
+                <div class="pp-hunt">${conf.hunt.map(team => this._renderPictureTeam(team))}</div>
+              ` : ''}
+            </section>
+          `)}
+        </div>
+      </ha-card>
+    `;
+  }
+
+  // ------------------------------------------------------------------
+  // NFL MVP race and player leaders
+  // ------------------------------------------------------------------
+
+  _renderPlayerHeader(icon, title, small) {
+    if (this.hideHeader) return small ? html`<div class="pp-today">${small}</div>` : '';
+    return html`
+      <div class="bracket-header">
+        <div class="header-icon">${icon}</div>
+        <div class="header-text">
+          <div class="title">${title}</div>
+          ${small ? html`<div class="pp-today">${small}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderPlayer(player, under, value) {
+    return html`
+      <div class="pp-team player">
+        <span class="pp-seed">${player.place}</span>
+        <img src="${photoOf(player, this._isDark())}" onerror="${photoOnError(player, this._isDark())}" alt="" />
+        <span class="pp-name">${player.name}<span class="player-team">${under}</span></span>
+        ${value === undefined ? '' : html`<span class="pp-record">${value}</span>`}
+      </div>
+    `;
+  }
+
+  _renderMvpRace(race) {
+    if (!race.length) {
+      // On the dashboard the block is simply not there; while editing it says why.
+      this.nothingToShow = true;
+      return isEditing(this) ? html`<ha-card class="empty">${this._t('players.no_race')}</ha-card>` : html``;
+    }
+    return html`
+      <ha-card>
+        <div class="hero-bg"></div>
+        ${this._renderPlayerHeader('🏅', this._t('players.mvp'), this._t('players.bookmakers'))}
+        <div class="players-list">
+          ${race.map(p => this._renderPlayer(p, [p.position, p.team].filter(Boolean).join(' · ')))}
+        </div>
+      </ha-card>
+    `;
+  }
+
+  _renderLeaders(leaders) {
+    const categories = leaders?.categories || [];
+    if (!categories.length) return html`<ha-card class="empty">${this._t('players.empty')}</ha-card>`;
+    const part = this._t(leaders.season_type === 3 ? 'phase.playoffs' : 'phase.regular_season');
+    const lang = resolveLang(this.hass, this._config);
+    return html`
+      <ha-card class="${this.compactMode ? 'compact' : ''}">
+        <div class="hero-bg"></div>
+        ${this._renderPlayerHeader('🏈', this._t('players.leaders'), [leaders.season, part].filter(Boolean).join(' · '))}
+        <div class="pp">
+          ${categories.map(c => html`
+            <section class="pp-conf">
+              <div class="pp-label">${this._t('leader.' + c.name)}</div>
+              <div class="tie">
+                ${withPlaces(c.players).map(p => this._renderPlayer(p, p.team, p.value.toLocaleString(lang)))}
+              </div>
+            </section>
+          `)}
+        </div>
+      </ha-card>
+    `;
+  }
+
   render() {
     if (!this.hass || !this._config) return html``;
-    const stateObj = this.hass.states[this._config.entity];
-    if (!stateObj) return html`<ha-card class="empty">Entità sconosciuta: ${this._config.entity}</ha-card>`;
+    this.nothingToShow = false;
+    const stateObj = this._stateObj();
+    if (!stateObj) return html`<ha-card class="empty">${this._t('generic.unknown_entity')}: ${this._config.entity}</ha-card>`;
+
+    const nfl = isNfl(stateObj);
+    if (nfl && this.show === 'mvp') return this._renderMvpRace(stateObj.attributes.mvp_race || []);
+    if (nfl && this.show === 'leaders') return this._renderLeaders(stateObj.attributes.player_leaders);
+    // The tree is made for one draw that halves every round; AFC and NFC would get mixed up in it.
+    const style = nfl ? 'list' : this._cardStyle;
+
+    // NFL before January: the sensor sends the picture until the first real playoff game is known.
+    const picture = stateObj.attributes.playoff_picture;
+    if (picture && (picture.conferences || []).length) return this._renderPlayoffPicture(picture);
 
     const rounds = stateObj.attributes.rounds || [];
     if (rounds.length === 0) {
@@ -486,15 +656,15 @@ class SportsLiveBracketCard extends LitElement {
           <div class="hero-bg"></div>
           <div class="empty-state">
             <div class="empty-icon">🏆</div>
-            <div class="empty-title">${this._t('bracket.empty.title')}</div>
-            <div class="empty-sub">${this._t('bracket.empty.sub')}</div>
+            <div class="empty-title">${this._t(nfl ? 'picture.empty.title' : 'bracket.empty.title')}</div>
+            <div class="empty-sub">${this._t(nfl ? 'picture.empty.sub' : 'bracket.empty.sub')}</div>
           </div>
         </ha-card>
       `;
     }
 
     return html`
-      <ha-card class="${this.compactMode ? 'compact' : ''} style-${this._cardStyle}">
+      <ha-card class="${this.compactMode ? 'compact' : ''} style-${style}">
         <div class="hero-bg"></div>
         ${!this.hideHeader ? html`
           <div class="bracket-header">
@@ -506,7 +676,7 @@ class SportsLiveBracketCard extends LitElement {
           </div>
         ` : ''}
 
-        ${this._cardStyle === 'tree' ? this._renderTree(rounds) : html`
+        ${style === 'tree' ?this._renderTree(rounds) : html`
           <div class="rounds-container">
             ${rounds.map(round => html`
               <div class="round">
@@ -820,6 +990,101 @@ class SportsLiveBracketCard extends LitElement {
         }
       }
 
+      /* ============== NFL PLAYOFF PICTURE ============== */
+      .pp {
+        position: relative; z-index: 1;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+        gap: 24px 18px;
+        padding: 16px;
+      }
+      ha-card.compact .pp { grid-template-columns: 1fr; }
+      .pp-conf {
+        display: flex; flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+      .pp-conf .round-name-en { font-size: 14px; color: var(--cl-text); }
+      .pp-conf .tie { padding: 4px 12px; }
+      .pp-conf .tie:hover { transform: none; border-color: var(--cl-glass-border); }
+      .pp-conf .pp-bye, .pp-conf .pp-bye:hover { border-color: var(--cl-gold); }
+      .pp-today {
+        position: relative; z-index: 1;
+        font-size: 13px; font-weight: 700;
+        color: var(--cl-text-2);
+      }
+      ha-card > .pp-today { padding: 14px 16px 0; }
+      .pp-label {
+        font-size: 12px; font-weight: 800;
+        color: var(--cl-text-2);
+        margin-top: 4px;
+      }
+      .pp-line {
+        margin-top: 8px; padding-top: 12px;
+        border-top: 2px dashed var(--cl-text-2);
+      }
+      .pp-team {
+        display: flex; align-items: center;
+        gap: 10px;
+        min-height: 40px;
+        padding: 3px 0;
+        color: var(--cl-text);
+      }
+      .tie .pp-team + .pp-team { border-top: 1px solid var(--cl-divider); }
+      .pp-seed {
+        flex: 0 0 18px;
+        text-align: center;
+        font-size: 14px; font-weight: 900;
+        font-variant-numeric: tabular-nums;
+      }
+      .pp-team img { flex: none; width: 28px; height: 28px; object-fit: contain; }
+      .pp-name {
+        flex: 1 1 auto; min-width: 0;
+        font-size: 15px; font-weight: 700; line-height: 1.2;
+      }
+      .pp-clinch {
+        display: block;
+        margin-top: 1px;
+        font-size: 12px; font-weight: 700;
+        color: #34d399;
+      }
+      :host([data-skin="light"]) .pp-clinch { color: #047857; }
+      .pp-badge {
+        flex: none;
+        font-size: 11px; font-weight: 800;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--cl-chip-border);
+        background: var(--cl-chip-bg);
+      }
+      .pp-record {
+        flex: none;
+        min-width: 44px;
+        text-align: right;
+        font-size: 14px; font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+      .pp-hunt { padding: 0 12px; }
+      .pp-hunt .pp-team { min-height: 34px; }
+
+      /* ============== NFL PLAYERS ============== */
+      .players-list { position: relative; z-index: 1; padding: 8px 16px 12px; }
+      .players-list .player + .player { border-top: 1px solid var(--cl-divider); }
+      .player { padding: 8px 0; }
+      .pp-team.player img {
+        width: 48px; height: 48px;
+        border-radius: 50%;
+        object-fit: cover; object-position: top;
+        background: var(--cl-chip-bg);
+      }
+      .pp-team.player img.is-logo { border-radius: 0; object-fit: contain; background: none; }
+      .player-team {
+        display: block;
+        margin-top: 2px;
+        font-size: 13px; font-weight: 600;
+        color: var(--cl-text-2);
+      }
+
       /* ============== STYLE: TREE ============== */
       .tree-wrap {
         position: relative;
@@ -1127,5 +1392,5 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: 'sports-live-bracket',
   name: 'Sports Live Bracket',
-  description: 'Knockout bracket for cup competitions.',
+  description: 'Knockout bracket for cup competitions; NFL playoff picture, MVP race and player leaders.',
 });

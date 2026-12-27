@@ -1,7 +1,9 @@
 import { LitElement, html, css } from "lit-element";
-import { skinStyles, applySkin } from "../../skins.js";
-import { teamLogo, LOGO_ONERROR } from "../../logo-fallback.js";
+import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
+import { teamLogo, logoOnError } from "../../logo-fallback.js";
 import { esc, openModal, closeModal } from "../../modal-helper.js";
+import { t, resolveLang } from "../../i18n.js";
+import { gameTime, hasScore, isNfl, leagueLine, teamPage, timeIsOpen } from "../../nfl.js";
 
 class SportsLiveGameCard extends LitElement {
   static get properties() {
@@ -31,12 +33,8 @@ class SportsLiveGameCard extends LitElement {
     return /^[0-9a-fA-F]{6}$/.test(s) ? `#${s}` : null;
   }
 
-  _getTeamUrl(logoUrl) {
-    const m = (logoUrl || "").match(/\/i\/teamlogos\/(\w+)\/\d+\/([^./?]+)\.png/);
-    if (!m) return "";
-    const [, sport, idOrName] = m;
-    if (/^\d+$/.test(idOrName)) return `https://www.espn.com/${sport}/team/_/id/${idOrName}`;
-    return `https://www.espn.com/${sport}/team/_/name/${idOrName}`;
+  _t(key, vars) {
+    return t(key, resolveLang(this.hass, this._config), vars);
   }
 
   _countdown(isoDate) {
@@ -228,10 +226,13 @@ class SportsLiveGameCard extends LitElement {
     }
 
     const match = matches[0];
+    const dark = resolveSkin(this._config) === "dark";
     const isLive = match.state === "in";
     const isPost = match.state === "post";
     const isPre = !isLive && !isPost;
-    const showScore = isLive || isPost;
+    const nfl = isNfl(stateObj);
+    const nflTime = nfl ? gameTime(match, (k, v) => this._t(k, v)) : "";
+    const showScore = nfl ? hasScore(match) : (isLive || isPost);
     const eventUrl = match.event_url || "";
 
     const showStadium = this._config.show_stadium !== false;
@@ -241,11 +242,11 @@ class SportsLiveGameCard extends LitElement {
     const homeColor = this._toHex(match.home_color) || "#6366f1";
     const awayColor = this._toHex(match.away_color) || "#ec4899";
 
-    const homeTeamUrl = this._getTeamUrl(match.home_logo);
-    const awayTeamUrl = this._getTeamUrl(match.away_logo);
+    const homeTeamUrl = teamPage(match.home_logo);
+    const awayTeamUrl = teamPage(match.away_logo);
 
     const scoreSize = this._config.score_size || "normal";
-    const countdown = showCountdown && isPre ? this._countdown(match.date_iso) : "";
+    const countdown = showCountdown && isPre && !(nfl && timeIsOpen(match)) ? this._countdown(match.date_iso) : "";
 
     return html`
       <ha-card
@@ -260,11 +261,11 @@ class SportsLiveGameCard extends LitElement {
         </div>
 
         <div class="top-bar">
-          <span class="league">${match.league_name && match.league_name !== "N/A" ? match.league_name : ""}</span>
+          <span class="league">${nfl ? leagueLine(match, (k, v) => this._t(k, v)) : match.league_name && match.league_name !== "N/A" ? match.league_name : ""}</span>
           ${isLive
             ? html`<span class="badge live-badge"><span class="dot"></span>LIVE</span>`
             : isPost
-              ? html`<span class="badge ft-badge">FINAL</span>`
+              ? html`<span class="badge ft-badge">${nfl ? nflTime.toUpperCase() : "FINAL"}</span>`
               : html`<span class="badge pre-badge">${match.date || "Upcoming"}</span>`
           }
         </div>
@@ -274,7 +275,7 @@ class SportsLiveGameCard extends LitElement {
             <div class="logo-wrap home-glow"
               @click="${(e) => { e.stopPropagation(); this._openLink(homeTeamUrl || eventUrl); }}"
             >
-              <img class="logo" src="${teamLogo(match.home_logo)}" onerror="${LOGO_ONERROR}" alt="${match.home_team}" />
+              <img class="logo" src="${teamLogo(match.home_logo, dark)}" onerror="${logoOnError(match.home_logo, dark)}" alt="${match.home_team}" />
             </div>
             <div class="team-name">${match.home_team}</div>
             ${match.home_record ? html`<div class="record">${match.home_record}</div>` : ""}
@@ -293,20 +294,20 @@ class SportsLiveGameCard extends LitElement {
             }
             <div class="clock-row">
               ${isLive
-                ? html`<span class="clock clk-live"><span class="dot"></span>${match.clock && match.clock !== "N/A" ? match.clock : match.status || ""}</span>`
+                ? html`<span class="clock clk-live"><span class="dot"></span>${nfl ? nflTime : match.clock && match.clock !== "N/A" ? match.clock : match.status || ""}</span>`
                 : isPost
-                  ? html`<span class="clock clk-ft">Full Time</span>`
+                  ? html`<span class="clock clk-ft">${nfl ? nflTime : "Full Time"}</span>`
                   : html`<span class="clock clk-pre">${match.date || ""}</span>`
               }
             </div>
-            ${isLive ? this._renderPeriodLabel(match) : ""}
+            ${isLive && !nfl ? this._renderPeriodLabel(match) : ""}
           </div>
 
           <div class="team">
             <div class="logo-wrap away-glow"
               @click="${(e) => { e.stopPropagation(); this._openLink(awayTeamUrl || eventUrl); }}"
             >
-              <img class="logo" src="${teamLogo(match.away_logo)}" onerror="${LOGO_ONERROR}" alt="${match.away_team}" />
+              <img class="logo" src="${teamLogo(match.away_logo, dark)}" onerror="${logoOnError(match.away_logo, dark)}" alt="${match.away_team}" />
             </div>
             <div class="team-name">${match.away_team}</div>
             ${match.away_record ? html`<div class="record">${match.away_record}</div>` : ""}

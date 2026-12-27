@@ -2,7 +2,8 @@ import { LitElement, html, css } from "lit-element";
 import { t, resolveLang } from "../../i18n.js";
 import { skinStyles, applySkin, resolveSkin } from "../../skins.js";
 import { openModal, closeModal, esc } from "../../modal-helper.js";
-import { teamLogo, LOGO_ONERROR } from "../../logo-fallback.js";
+import { teamLogo, logoOnError } from "../../logo-fallback.js";
+import { gameTime, hasScore, isNfl, leagueLine, scoreWord } from "../../nfl.js";
 
 class SportsLiveTeamNextCard extends LitElement {
   static get properties() {
@@ -42,6 +43,10 @@ class SportsLiveTeamNextCard extends LitElement {
 
   _t(key, vars) {
     return t(key, resolveLang(this.hass, this._config), vars);
+  }
+
+  _nfl() {
+    return isNfl(this.hass?.states?.[this._config?.entity]);
   }
 
   _sportIcon() {
@@ -139,10 +144,10 @@ class SportsLiveTeamNextCard extends LitElement {
         player: 'N/A', score_event_label: null,
       };
       if (String(newM.home_score) !== String(oldM.home_score)) {
-        this._handleSportsLiveEvent({ event_type: 'sports_live_score', data: { ...base, team: newM.home_team } });
+        this._handleSportsLiveEvent({ event_type: 'sports_live_score', data: { ...base, team: newM.home_team, count: newM.home_score - oldM.home_score } });
       }
       if (String(newM.away_score) !== String(oldM.away_score)) {
-        this._handleSportsLiveEvent({ event_type: 'sports_live_score', data: { ...base, team: newM.away_team } });
+        this._handleSportsLiveEvent({ event_type: 'sports_live_score', data: { ...base, team: newM.away_team, count: newM.away_score - oldM.away_score } });
       }
     }, 'state_changed')
       .then(unsub => { if (typeof unsub === 'function') this._eventSubscriptions.push(unsub); })
@@ -178,7 +183,8 @@ class SportsLiveTeamNextCard extends LitElement {
     let variant = 'goal';
     if (eventType === 'sports_live_score') {
       // score_event_label is sport-specific (Goal / Try / Touchdown / Run …)
-      const label = (eventData.score_event_label || this._t('event.goal')).toUpperCase();
+      const label = (this._nfl() ? scoreWord(eventData.count, (k) => this._t(k))
+        : (eventData.score_event_label || this._t('event.goal'))).toUpperCase();
       const scorer = eventData.player && eventData.player !== 'N/A' ? `${eventData.player} · ` : '';
       message = `<strong>${label}!</strong> ${scorer}${eventData.home_team} ${eventData.home_score} - ${eventData.away_score} ${eventData.away_team}`;
       variant = 'goal';
@@ -222,7 +228,8 @@ class SportsLiveTeamNextCard extends LitElement {
 
     const banner = document.createElement('div');
     banner.className = 'goal-banner';
-    banner.innerHTML = '<div class="goal-banner-text">GOAL!</div>';
+    const word = this._nfl() ? scoreWord(eventData.count, (k) => this._t(k)).toUpperCase() : 'GOAL';
+    banner.innerHTML = `<div class="goal-banner-text"${this._nfl() ? ' style="font-size:34px;text-align:center;"' : ''}>${word}!</div>`;
     card.appendChild(banner);
     setTimeout(() => banner.remove(), 1700);
 
@@ -248,7 +255,7 @@ class SportsLiveTeamNextCard extends LitElement {
     setTimeout(() => this._showEventToast('sports_live_score', eventData), 600);
 
     const colors = ['#ec4899', '#6366f1', '#06b6d4', '#fbbf24', '#10b981', '#ef4444'];
-    const emojis = ['⚽', '🎉', '✨', '🔥', '⭐'];
+    const emojis = [this._nfl() ? '🏈' : '⚽', '🎉', '✨', '🔥', '⭐'];
     for (let i = 0; i < 36; i++) {
       const c = document.createElement('div');
       c.className = 'confetti';
@@ -359,6 +366,9 @@ class SportsLiveTeamNextCard extends LitElement {
     if (state === 'in') {
       return html`<span class="status-badge live"><span class="dot"></span>${this._t('status.live')}</span>`;
     }
+    if (state === 'post' && this._nfl()) {
+      return html`<span class="status-badge finished">${gameTime(match, (k, v) => this._t(k, v))}</span>`;
+    }
     if (state === 'post') {
       return html`<span class="status-badge finished">${this._t('status.finished')}</span>`;
     }
@@ -385,6 +395,10 @@ class SportsLiveTeamNextCard extends LitElement {
 
   _renderClock(match) {
     const state = match.state;
+    if (this._nfl() && state !== 'pre') {
+      return html`<div class="clock ${state === 'post' ? 'finished' : ''}">
+        ${state === 'in' ? html`<span class="dot"></span>` : ''}${gameTime(match, (k, v) => this._t(k, v))}</div>`;
+    }
     if (state === 'in') {
       const stateObj = this.hass?.states?.[this._config?.entity];
       const lastUpdated = stateObj?.last_updated;
@@ -403,7 +417,8 @@ class SportsLiveTeamNextCard extends LitElement {
   _renderRecord(record) {
     if (!record || record === 'N/A') return '';
     const parts = String(record).split('-');
-    if (parts.length === 3) {
+    // Soccer writes wins-draws-losses, the NFL wins-losses-ties: "8-5-1" is shown as it is.
+    if (parts.length === 3 && !this._nfl()) {
       return html`<div class="record">
         <span class="rec rec-w">${parts[0]}${this._t('form.W')}</span>
         <span class="rec rec-d">${parts[1]}${this._t('form.D')}</span>
@@ -528,10 +543,11 @@ class SportsLiveTeamNextCard extends LitElement {
     }
 
     const match = stateObj.attributes.matches[0];
+    const dark = resolveSkin(this._config) === 'dark';
     const isLive = match.state === 'in';
     const isFinished = match.state === 'post';
-    const showScore = isLive || isFinished;
-    const competitionLabel = match.league_name && match.league_name !== 'N/A'
+    const showScore = this._nfl() ? hasScore(match) : (isLive || isFinished);
+    const competitionLabel = this._nfl() ? leagueLine(match, (k, v) => this._t(k, v)) : match.league_name && match.league_name !== 'N/A'
       ? match.league_name
       : (match.season_info && match.season_info !== 'N/A' && this._shouldShowPhase(match.season_info)
           ? this._translatePhase(match.season_info)
@@ -566,7 +582,7 @@ class SportsLiveTeamNextCard extends LitElement {
         <div class="scoreboard">
           <div class="team-side home">
             <div class="team-logo-wrap">
-              <img class="team-logo-big" src="${teamLogo(match.home_logo)}" onerror="${LOGO_ONERROR}" alt="${match.home_team}" />
+              <img class="team-logo-big" src="${teamLogo(match.home_logo, dark)}" onerror="${logoOnError(match.home_logo, dark)}" alt="${match.home_team}" />
             </div>
             <div class="team-name-big">${match.home_team}</div>
             ${!this.hideRecords ? this._renderRecord(match.home_record) : ''}
@@ -584,7 +600,7 @@ class SportsLiveTeamNextCard extends LitElement {
 
           <div class="team-side away">
             <div class="team-logo-wrap">
-              <img class="team-logo-big" src="${teamLogo(match.away_logo)}" onerror="${LOGO_ONERROR}" alt="${match.away_team}" />
+              <img class="team-logo-big" src="${teamLogo(match.away_logo, dark)}" onerror="${logoOnError(match.away_logo, dark)}" alt="${match.away_team}" />
             </div>
             <div class="team-name-big">${match.away_team}</div>
             ${!this.hideRecords ? this._renderRecord(match.away_record) : ''}
@@ -644,7 +660,8 @@ class SportsLiveTeamNextCard extends LitElement {
     }
 
     const m = this.activeMatch;
-    const tx = (k) => this._t(k);
+    const tx = (k, v) => this._t(k, v);
+    const nfl = this._nfl();
     const isLight = resolveSkin(this._config) === 'light';
     // openModal creates the overlay if absent, re-binds Escape + outside-click,
     // and applies skin vars. Returns the overlay element.
@@ -673,12 +690,12 @@ class SportsLiveTeamNextCard extends LitElement {
       <div style="background:var(--p-bg);padding:24px;border-radius:20px;width:90%;max-width:560px;max-height:85vh;overflow-y:auto;border:1px solid var(--p-border);box-shadow:0 24px 64px rgba(0,0,0,0.6);margin:auto;color:var(--p-text);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;">
         <h3 style="margin:0 0 20px;font-size:22px;font-weight:800;letter-spacing:-0.02em;background:linear-gradient(135deg,#6366f1,#ec4899);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;">${esc(tx('popup.match_details'))}</h3>
         <div style="display:flex;justify-content:center;align-items:center;gap:18px;margin-bottom:24px;">
-          <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.home_logo))}" onerror="${LOGO_ONERROR}" alt="${esc(m.home_team)}" />
+          <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.home_logo, !isLight))}" onerror="${logoOnError(m.home_logo, !isLight)}" alt="${esc(m.home_team)}" />
           <div style="text-align:center;">
             <div style="font-size:42px;font-weight:900;letter-spacing:-0.04em;line-height:1;">${esc(m.home_score ?? '-')} <span style="opacity:0.4;">-</span> ${esc(m.away_score ?? '-')}</div>
-            <div style="font-size:12px;color:var(--p-sub);margin-top:8px;font-weight:600;">${esc(m.clock ?? m.status ?? '')}</div>
+            <div style="font-size:12px;color:var(--p-sub);margin-top:8px;font-weight:600;">${esc(nfl ? (gameTime(m, tx) || m.date || '') : (m.clock ?? m.status ?? ''))}</div>
           </div>
-          <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.away_logo))}" onerror="${LOGO_ONERROR}" alt="${esc(m.away_team)}" />
+          <img style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4));" src="${esc(teamLogo(m.away_logo, !isLight))}" onerror="${logoOnError(m.away_logo, !isLight)}" alt="${esc(m.away_team)}" />
         </div>
         ${statsGrid}
         <div id="team-events-container"></div>
@@ -806,7 +823,7 @@ class SportsLiveTeamNextCard extends LitElement {
       </div>`;
     }
 
-    eventsContainer.innerHTML = eventsHTML || `<p style="text-align:center; color:var(--p-sub); font-size:13px;">${esc(tx('popup.no_events'))}</p>`;
+    eventsContainer.innerHTML = eventsHTML || nfl ? eventsHTML : `<p style="text-align:center; color:var(--p-sub); font-size:13px;">${esc(tx('popup.no_events'))}</p>`;
   }
 
   static get styles() {
